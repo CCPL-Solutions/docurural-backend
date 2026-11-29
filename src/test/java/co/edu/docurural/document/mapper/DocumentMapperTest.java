@@ -245,4 +245,21 @@ class DocumentMapperTest {
 
         assertThat(mapper.toUpdateMetadataResponse(doc, "ok").workflowStatus()).isNull();
     }
+
+    @Test
+    void toSummaryResponse_mapsWorkflowStatus_whenInReview() {
+        Document doc = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(10L));
+
+        assertThat(mapper.toSummaryResponse(doc).workflowStatus()).isEqualTo("IN_REVIEW");
+    }
+
+    @Test
+    void toSummaryResponse_mapsNullWorkflowStatus_whenAbsent() {
+        Document doc = TestFixtures.documentActive(48L,
+                TestFixtures.categoryActive(1L, "Actas"), TestFixtures.userAdmin(10L));
+        doc.setWorkflowStatus(null);
+
+        assertThat(mapper.toSummaryResponse(doc).workflowStatus()).isNull();
+    }
 }

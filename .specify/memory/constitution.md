@@ -294,8 +294,9 @@ tercera salida de ignorarla.
 - **D-4 — Dependencias cruzadas de repositorio entre `document`, `category` y `dashboard`
   (Principio I).** `DocumentCommandServiceImpl`, `DocumentBatchServiceImpl` y
   `DocumentSearchServiceImpl` inyectan `CategoryRepository` para resolver y validar categorías;
-  `DashboardServiceImpl` inyecta `DocumentRepository` para sus conteos y para el top-10. En ambos
-  casos un módulo usa el repositorio de otro en lugar de su interfaz de servicio. Aceptada como
+  `DashboardServiceImpl` inyectaba `DocumentRepository` para sus conteos y para el top-10 (parte
+  corregida en HU-42: ahora usa `DocumentQueryService`). En los demás casos un módulo usa el
+  repositorio de otro en lugar de su interfaz de servicio. Aceptada como
   deuda técnica a corregir, **no** como excepción permanente. Atención al abordarla: inyectar
   `CategoryService` en el módulo `document` cierra un ciclo de Spring, porque `CategoryServiceImpl`
   ya inyecta `DocumentCommandService`; hay que romperlo extrayendo una interfaz de solo lectura de

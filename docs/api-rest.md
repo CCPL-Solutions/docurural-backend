@@ -60,8 +60,8 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 
 | Método   | Ruta                          | Acceso                       | Descripción                                                                                                                            |
 |----------|---------------------------------|--------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
-| `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN). `size` máx. 50. |
-| `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas y (solo ADMIN) usuarios activos.                                          |
+| `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN), `workflowStatus`. Solo lista los documentos visibles para el usuario (HU-42). `size` máx. 50. |
+| `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas, estados del flujo visibles (`workflowStatuses`) y (solo ADMIN) usuarios activos.                                       |
 | `GET`    | `/documents/{id}`               | `ADMIN`, `EDITOR`, `READER`      | Ficha completa de metadatos de un documento activo, incluyendo `fileHash` SHA-256 cuando esté disponible.                                         |
 | `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`). `EDITOR` solo edita documentos propios.                   |
 | `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Registra la acción `DELETE_DOC`.                                                              |
@@ -78,14 +78,25 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
     puede enviarlo.
   - Respuestas: `POST /documents` (con el mensaje "Documento cargado como borrador" cuando es `DRAFT`), cada
     resultado exitoso de `POST /documents/batch` (`null` en los fallidos), `GET /documents/{id}` y
-    `PUT /documents/{id}`. El listado y la búsqueda aún no lo incluyen.
+    `PUT /documents/{id}`, y cada fila del listado y la búsqueda (HU-42).
   - Editar la categoría del documento no lo recalcula.
+- **Visibilidad por estado del flujo** (HU-42): `GET /documents` y el dashboard solo incluyen los documentos que el
+  usuario puede ver. Los `DRAFT` e `IN_REVIEW` solo los ven su autor, los aprobadores activos y los ADMIN; los
+  `RESTRICTED` y `CONFIDENTIAL` solo un ADMIN, en cualquier estado.
+  - Filtro `workflowStatus` (sin distinguir mayúsculas), combinable con los demás y presente en `activeFilters`.
+    Un valor desconocido responde `400` ("El estado del flujo indicado no es válido"); filtrar por un estado que el
+    usuario no puede ver devuelve una lista vacía.
+  - `GET /documents/filter-options` añade `workflowStatuses`: los cinco estados para ADMIN y EDITOR; `NOT_REQUIRED`,
+    `APPROVED` y `ARCHIVED` para READER.
+  - `GET /documents/{id}`, `/view` y `/download` de un documento que el usuario no puede ver por su estado responden
+    `403` ("No tiene permisos para acceder a este documento") y registran `ACCESS_DENIED` con
+    `document_id: X, workflow_status: Y, user_role: Z`.
 
 ## Dashboard
 
 | Método | Ruta                | Acceso                      | Descripción                                                                                        |
 |--------|-----------------------|--------------------------------|---------------------------------------------------------------------------------------------------------|
-| `GET`  | `/dashboard/stats`    | `ADMIN`, `EDITOR`, `READER`      | Totales del repositorio, distribución por categoría y últimos 10 documentos cargados, en una sola llamada. |
+| `GET`  | `/dashboard/stats`    | `ADMIN`, `EDITOR`, `READER`      | Totales, distribución por categoría y últimos 10 documentos cargados, solo sobre los documentos visibles para el usuario (HU-29 + HU-42), en una sola llamada. |
 
 ## Metadata y salud
 

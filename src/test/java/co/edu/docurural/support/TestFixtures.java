@@ -12,6 +12,7 @@ import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
+import co.edu.docurural.document.service.DocumentViewer;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.user.entity.User;
 import co.edu.docurural.user.enums.UserRole;
@@ -311,8 +312,41 @@ public final class TestFixtures {
     }
 
     public static Document documentDraft(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.DRAFT);
+    }
+
+    public static Document documentInReview(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.IN_REVIEW);
+    }
+
+    public static Document documentApproved(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.APPROVED);
+    }
+
+    public static Document documentArchived(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.ARCHIVED);
+    }
+
+    private static Document documentWithWorkflow(Long id, Category category, User uploadedBy,
+                                                 DocumentWorkflowStatus workflowStatus) {
         Document document = documentActive(id, category, uploadedBy);
-        document.setWorkflowStatus(DocumentWorkflowStatus.DRAFT);
+        document.setWorkflowStatus(workflowStatus);
         return document;
+    }
+
+    public static DocumentViewer viewerAdmin(Long id) {
+        return new DocumentViewer(id, UserRole.ADMIN, false);
+    }
+
+    public static DocumentViewer viewerEditor(Long id) {
+        return new DocumentViewer(id, UserRole.EDITOR, false);
+    }
+
+    public static DocumentViewer viewerApprover(Long id) {
+        return new DocumentViewer(id, UserRole.EDITOR, true);
+    }
+
+    public static DocumentViewer viewerReader(Long id) {
+        return new DocumentViewer(id, UserRole.READER, false);
     }
 }

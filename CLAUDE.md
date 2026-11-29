@@ -123,13 +123,18 @@ public abstract class DocumentMapper {
 | Interfaz                 | Responsabilidad                                                                                          |
 |--------------------------|----------------------------------------------------------------------------------------------------------|
 | `DocumentCommandService` | Escritura: upload, updateMetadata, deleteLogical, uploadSingleForBatch, raiseSensitivityForCategory      |
-| `DocumentQueryService`   | Lectura por ID (`findDetailById`) y conteos de documentos activos por categoría                          |
-| `DocumentSearchService`  | Búsqueda con JPA Specification + filtros paginados; opciones del panel de filtros                        |
+| `DocumentQueryService`   | Lectura por ID (`findDetailById`), conteos por categoría y datos visibles para el dashboard (`countVisible*`, `findRecentVisible`) |
+| `DocumentSearchService`  | Búsqueda con JPA Specification + filtros paginados (`DocumentSearchFiltersDto`, `DocumentPageRequestDto`); opciones del panel de filtros |
 | `DocumentContentService` | Servicio de archivo: `openForView` / `openForDownload` con `Content-Disposition`                         |
 | `DocumentBatchService`   | Carga por lote (hasta 5 archivos)                                                                        |
 
 `DocumentHashService` (cálculo del SHA-256 de integridad) es un servicio de apoyo interno, fuera del reparto
 CQRS.
+
+La visibilidad de documentos (sensibilidad de HU-29 + estado del flujo de HU-42) vive en un único lugar:
+`DocumentViewer` decide y `DocumentSpecifications.visibleTo(viewer)` lo traduce a SQL. `DocumentViewerResolver` arma el
+visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (solo para EDITOR). El listado, la
+búsqueda, el dashboard y `DocumentAccessValidator` usan esa misma regla; no se debe duplicar en otro servicio.
 
 El estado inicial del flujo de aprobación (`DocumentWorkflowStatus`) lo fija `DocumentCommandService` en cada carga
 consultando `CategoryQueryService.requiresApproval` (HU-33); ninguna otra operación lo recalcula.
@@ -191,7 +196,8 @@ void create_persistsAndLogs_whenNameIsUnique()
 
 **Fixtures** — usar siempre los builders de `src/test/java/co/edu/docurural/support/TestFixtures.java`
 (`userAdmin(id)`, `userEditor(id)`, `userReader(id)`, `userApprover(id)`, `categoryActive(id, name)`,
-`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`).
+`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
+`viewerAdmin/Editor/Approver/Reader(id)`).
 
 **JaCoCo** — excluidas del umbral (configurado en `pom.xml`): `**/dto/**`, `**/entity/**`,
 `**/enums/**`, `**/repository/projection/**`, `DocururalBackendApplication`.

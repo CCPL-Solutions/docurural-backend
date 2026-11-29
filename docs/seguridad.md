@@ -58,6 +58,23 @@ INTERNAL < RESTRICTED < CONFIDENTIAL
 - `EDITOR` y `READER` reciben `403 Forbidden` al intentar acceder a un documento `RESTRICTED` o `CONFIDENTIAL`; el
   intento queda registrado en la bitácora como la acción `ACCESS_DENIED`.
 
+## Visibilidad según el estado del flujo (HU-42)
+
+La regla vive en `DocumentViewer` y se aplica con `DocumentSpecifications.visibleTo` en el listado, la búsqueda y el
+dashboard, y con `DocumentAccessValidator` en el acceso directo (ficha, `/view`, `/download`). La sensibilidad se
+evalúa primero (HU-29 prevalece). `DocumentViewerResolver` arma el visor en cada solicitud y consulta `can_approve`
+en la base solo para `EDITOR`.
+
+| Visor                          | INTERNAL oficial | INTERNAL en Borrador o En revisión, propio | INTERNAL en Borrador o En revisión, ajeno | RESTRICTED / CONFIDENTIAL |
+|--------------------------------|:----------------:|:------------------------------------------:|:-----------------------------------------:|:-------------------------:|
+| `ADMIN` (con o sin `canApprove`) | Sí               | Sí                                         | Sí                                        | Sí                        |
+| `EDITOR` aprobador activo      | Sí               | Sí                                         | Sí                                        | No                        |
+| `EDITOR`                       | Sí               | Sí                                         | No                                        | No                        |
+| `READER`                       | Sí               | —                                          | No                                        | No                        |
+
+Oficial = `NOT_REQUIRED`, `APPROVED` o `ARCHIVED`. El detalle del `ACCESS_DENIED` por estado es
+`document_id: X, workflow_status: Y, user_role: Z`.
+
 ## Rutas públicas
 
 Las siguientes rutas no requieren autenticación (evaluadas sin el context-path `/api`):

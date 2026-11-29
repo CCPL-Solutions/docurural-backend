@@ -1,18 +1,22 @@
 package co.edu.docurural.document.service;
 
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.DocumentPageRequestDto;
+import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
 import co.edu.docurural.shared.audit.AuditContext;
 
-import java.time.LocalDate;
-
 public interface DocumentSearchService {
 
+    /**
+     * Lista y busca documentos visibles para el usuario autenticado (HU-15, HU-20, HU-21, HU-42).
+     * Los documentos que el usuario no puede ver se excluyen sin dejar rastro en el resultado.
+     */
     DocumentListResponseDto search(
-            String q, Long categoryId, String responsibleArea,
-            LocalDate dateFrom, LocalDate dateTo, Long uploadedBy,
-            Integer page, Integer size, String sortBy, String sortDir,
-            boolean actorIsAdmin, AuditContext audit);
+            DocumentSearchFiltersDto filters, DocumentPageRequestDto paging, AuditContext audit);
 
-    FilterOptionsResponseDto getFilterOptions(boolean actorIsAdmin);
+    /**
+     * Opciones del panel de filtros según lo que el usuario autenticado puede ver.
+     */
+    FilterOptionsResponseDto getFilterOptions();
 }

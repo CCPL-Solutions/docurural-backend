@@ -82,5 +82,7 @@ public abstract class DocumentMapper {
     @Mapping(source = "uploadedBy.fullName", target = "uploadedBy")
     @Mapping(target = "sensitivityLevel",
             expression = "java(document.getSensitivityLevel() != null ? document.getSensitivityLevel().name() : null)")
-    protected abstract DocumentSummaryResponseDto toSummaryResponse(Document document);
+    @Mapping(target = "workflowStatus",
+            expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
+    public abstract DocumentSummaryResponseDto toSummaryResponse(Document document);
 }

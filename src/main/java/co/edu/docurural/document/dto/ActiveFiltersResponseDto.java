@@ -29,6 +29,10 @@ public record ActiveFiltersResponseDto(
         LocalDate dateTo,
 
         @Schema(description = "Nombre completo del usuario filtrado. Solo presente cuando el actor es ADMIN.", example = "María García López", nullable = true)
-        String uploadedByName
+        String uploadedByName,
+
+        @Schema(description = "Estado del flujo aplicado como filtro (HU-42)", example = "IN_REVIEW", nullable = true,
+                allowableValues = {"NOT_REQUIRED", "DRAFT", "IN_REVIEW", "APPROVED", "ARCHIVED"})
+        String workflowStatus
 ) {
 }

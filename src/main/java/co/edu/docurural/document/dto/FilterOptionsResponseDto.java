@@ -8,6 +8,7 @@ import java.util.List;
  * Opciones disponibles para poblar los selectores del panel de filtros (SRC-02 / HU-21).
  *
  * <p>El campo {@code users} es {@code null} para roles EDITOR y READER; solo se incluye para ADMIN.
+ * El campo {@code workflowStatuses} lista los estados del flujo visibles para el usuario (HU-42).
  */
 @Schema(description = "Opciones de filtro para el panel de búsqueda — SRC-02")
 public record FilterOptionsResponseDto(
@@ -16,7 +17,11 @@ public record FilterOptionsResponseDto(
         List<CategoryOption> categories,
 
         @Schema(description = "Usuarios activos disponibles para el filtro. Null para roles EDITOR y READER.", nullable = true)
-        List<UserOption> users
+        List<UserOption> users,
+
+        @Schema(description = "Estados del flujo que el usuario puede usar como filtro (HU-42)",
+                example = "[\"NOT_REQUIRED\", \"APPROVED\", \"ARCHIVED\"]")
+        List<String> workflowStatuses
 ) {
 
     /**

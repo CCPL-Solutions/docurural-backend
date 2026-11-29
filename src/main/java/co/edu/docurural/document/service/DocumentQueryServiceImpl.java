@@ -1,19 +1,28 @@
 package co.edu.docurural.document.service;
 
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
+import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.mapper.DocumentMapper;
 import co.edu.docurural.document.repository.DocumentRepository;
+import co.edu.docurural.document.repository.DocumentSpecifications;
 import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.exception.ResourceNotFoundException;
 import co.edu.docurural.shared.util.MessageResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -29,6 +38,7 @@ public class DocumentQueryServiceImpl implements DocumentQueryService {
     private final MessageResolver messageResolver;
     private final DocumentMapper documentMapper;
     private final DocumentAccessValidator documentAccessValidator;
+    private final DocumentViewerResolver documentViewerResolver;
 
     @Override
     @Transactional(readOnly = true)
@@ -55,5 +65,44 @@ public class DocumentQueryServiceImpl implements DocumentQueryService {
     @Transactional(readOnly = true)
     public long getActiveCountByCategory(Long categoryId) {
         return documentRepository.countByCategoryIdAndStatus(categoryId, DocumentStatus.ACTIVE);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countVisible() {
+        return documentRepository.count(visibleActiveDocuments());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countVisibleUploadedSince(LocalDateTime from) {
+        return documentRepository.count(
+                visibleActiveDocuments().and(DocumentSpecifications.createdAtGte(from)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, Long> countVisibleByCategory(Collection<Long> categoryIds) {
+        Specification<Document> visible = visibleActiveDocuments();
+        Map<Long, Long> countsByCategory = new LinkedHashMap<>();
+        for (Long categoryId : categoryIds) {
+            countsByCategory.put(categoryId,
+                    documentRepository.count(visible.and(DocumentSpecifications.categoryIdEquals(categoryId))));
+        }
+        return countsByCategory;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<DocumentSummaryResponseDto> findRecentVisible(int limit) {
+        PageRequest firstPage = PageRequest.of(0, limit, Sort.by(Sort.Direction.DESC, "createdAt"));
+        return documentRepository.findAll(visibleActiveDocuments(), firstPage)
+                .map(documentMapper::toSummaryResponse)
+                .getContent();
+    }
+
+    private Specification<Document> visibleActiveDocuments() {
+        return Specification.where(DocumentSpecifications.isActive())
+                .and(DocumentSpecifications.visibleTo(documentViewerResolver.current()));
     }
 }
