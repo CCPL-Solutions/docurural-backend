@@ -2,10 +2,13 @@ package co.edu.docurural.document.repository;
 
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentStatus;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
+import co.edu.docurural.document.service.DocumentViewer;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Locale;
 
 /**
@@ -98,15 +101,39 @@ public final class DocumentSpecifications {
     }
 
     /**
-     * Filtra por el nivel de sensibilidad exacto.
+     * Regla única de visibilidad (HU-29 + HU-42), equivalente en SQL a los predicados de
+     * {@link DocumentViewer}: un ADMIN ve todo; un aprobador activo ve los documentos INTERNAL de
+     * cualquier estado; el resto ve los INTERNAL oficiales y los propios.
      *
-     * @param level Nivel de sensibilidad
-     * @return {@code null} si {@code level} es {@code null}
+     * @return {@code null} si el visor es ADMIN (sin restricción)
      */
-    public static Specification<Document> sensitivityLevelEquals(SensitivityLevel level) {
-        return (root, query, cb) -> level == null
-                ? null
-                : cb.equal(root.get("sensitivityLevel"), level);
+    public static Specification<Document> visibleTo(DocumentViewer viewer) {
+        if (viewer.isAdmin()) return null;
+        if (viewer.canSeeAllUnofficial()) {
+            return (root, query, cb) -> cb.equal(root.get("sensitivityLevel"), SensitivityLevel.INTERNAL);
+        }
+        return (root, query, cb) -> cb.and(
+                cb.equal(root.get("sensitivityLevel"), SensitivityLevel.INTERNAL),
+                cb.or(
+                        root.get("workflowStatus").in(DocumentWorkflowStatus.OFFICIAL),
+                        cb.equal(root.get("uploadedBy").get("id"), viewer.userId())));
+    }
+
+    /**
+     * Filtra por el estado del flujo exacto.
+     *
+     * @return {@code null} si {@code status} es {@code null}
+     */
+    public static Specification<Document> workflowStatusEquals(DocumentWorkflowStatus status) {
+        if (status == null) return null;
+        return (root, query, cb) -> cb.equal(root.get("workflowStatus"), status);
+    }
+
+    /**
+     * Documentos cargados desde {@code from} (inclusive).
+     */
+    public static Specification<Document> createdAtGte(LocalDateTime from) {
+        return (root, query, cb) -> cb.greaterThanOrEqualTo(root.get("createdAt"), from);
     }
 
     private static String escapeLikeWildcards(String value) {

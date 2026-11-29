@@ -48,9 +48,32 @@ La fecha de cada versión corresponde a su **paso a producción**.
   (`APPROVED`) sin aprobador registrado. Incluye la migración
   `V5__add_workflow_status_to_documents.sql`. **Condición de despliegue:** no pasar a producción
   antes de HU-42, que oculta los borradores a quien no es autor, aprobador ni administrador.
+- Añadida la **visibilidad de documentos según el estado del flujo** (HU-42): los documentos en
+  Borrador y En revisión solo los ven su autor, los usuarios activos con permiso de aprobar y los
+  administradores; los demás ven únicamente documentos Sin flujo, Aprobados y Archivados. La
+  sensibilidad de HU-29 prevalece en cualquier estado (los RESTRICTED y CONFIDENTIAL solo los ve un
+  administrador). El filtro se aplica en el listado, la búsqueda, el dashboard y el acceso directo
+  por ID (ficha, visualización y descarga), que responde 403 y registra `ACCESS_DENIED` con
+  `workflow_status`. El listado y la búsqueda incluyen `workflowStatus` en cada fila y aceptan el
+  filtro `workflowStatus` (un valor desconocido responde 400); las opciones del panel de filtros
+  añaden `workflowStatuses` según lo que cada usuario puede ver. El permiso de aprobar se consulta
+  en cada solicitud, por lo que retirarlo surte efecto de inmediato. Con esto la rama de la v2.0
+  cumple la condición de despliegue de HU-33.
+
+### Changed
+
+- El **dashboard** cuenta solo los documentos visibles para el usuario: para editores y lectores
+  los totales, la distribución por categoría y los últimos 10 documentos dejan de incluir los
+  documentos RESTRICTED y CONFIDENTIAL. Para el administrador no cambia.
+- `DocumentSearchService.search` y `getFilterOptions` reciben objetos de criterios y resuelven el
+  usuario internamente, en lugar de un indicador de administrador (cambio interno, sin efecto en la API).
 
 ### Fixed
 
+- Los documentos que existían antes del flujo de aprobación vuelven a estado Sin flujo
+  (`NOT_REQUIRED`) en lugar de Aprobado, como establece la decisión D-08 (v1.1) y para que no queden
+  bloqueados por HU-40. Migración correctiva `V6__reset_migrated_documents_to_not_required.sql`.
+  **Condición de despliegue:** aplicarla antes de HU-37 (aprobación), porque revierte todo `APPROVED`.
 - Acotada la longitud de `confirmPassword` en la edición de usuario: ahora se rechaza con 400 una
   confirmación de más de 128 caracteres.
 

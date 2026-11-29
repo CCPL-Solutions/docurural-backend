@@ -10,6 +10,8 @@ import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.storage.FileStorageService;
 import co.edu.docurural.shared.audit.AuditContext;
+import co.edu.docurural.shared.exception.BusinessErrorCode;
+import co.edu.docurural.shared.exception.BusinessRuleException;
 import co.edu.docurural.shared.exception.ResourceNotFoundException;
 import co.edu.docurural.shared.util.MessageResolver;
 import co.edu.docurural.support.TestFixtures;
@@ -31,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -197,5 +200,50 @@ class DocumentContentServiceTest {
     void openForDownload_throwsIllegalArgument_whenActorUserIdNull() {
         assertThatThrownBy(() -> documentContentService.openForDownload(1L, new AuditContext(null, "127.0.0.1")))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ------------------------------------------------------------------
+    // HU-42: acceso a documentos no oficiales
+    // ------------------------------------------------------------------
+
+    @Test
+    void openForDownload_doesNotLoadNorAudit_whenAccessDenied() {
+        Document draft = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(99L));
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(draft));
+        doThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN, "document.access.forbidden"))
+                .when(documentAccessValidator).validateAccess(draft, AUDIT);
+
+        assertThatThrownBy(() -> documentContentService.openForDownload(48L, AUDIT))
+                .isInstanceOf(BusinessRuleException.class);
+
+        verify(fileStorageService, never()).load(anyString());
+        verify(activityLogService, never()).record(any(), any(), any(), anyString());
+    }
+
+    @Test
+    void openForView_logsView_whenDraftAndAccessGranted() {
+        Document draft = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(ACTOR_ID));
+        Resource resource = new ByteArrayResource(new byte[]{1});
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(draft));
+        when(fileStorageService.load(draft.getFilePath())).thenReturn(resource);
+
+        documentContentService.openForView(48L, AUDIT);
+
+        verify(activityLogService).record(eq(ActivityAction.VIEW), eq(AUDIT), eq(48L), anyString());
+    }
+
+    @Test
+    void openForDownload_logsDownload_whenInReviewAndAccessGranted() {
+        Document inReview = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(ACTOR_ID));
+        Resource resource = new ByteArrayResource(new byte[]{1});
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(inReview));
+        when(fileStorageService.load(inReview.getFilePath())).thenReturn(resource);
+
+        documentContentService.openForDownload(48L, AUDIT);
+
+        verify(activityLogService).record(eq(ActivityAction.DOWNLOAD), eq(AUDIT), eq(48L), anyString());
     }
 }

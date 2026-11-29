@@ -4,32 +4,38 @@ import co.edu.docurural.category.repository.projection.CategoryNameView;
 import co.edu.docurural.category.service.CategoryService;
 import co.edu.docurural.dashboard.dto.CategoryDistributionItemResponseDto;
 import co.edu.docurural.dashboard.dto.DashboardStatsResponseDto;
-import co.edu.docurural.document.entity.Document;
-import co.edu.docurural.document.enums.DocumentStatus;
-import co.edu.docurural.document.repository.DocumentRepository;
-import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
+import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
+import co.edu.docurural.document.enums.DocumentFormat;
+import co.edu.docurural.document.service.DocumentQueryService;
 import co.edu.docurural.support.TestFixtures;
-import co.edu.docurural.user.entity.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Sort;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DashboardServiceTest {
 
+    private static final int RECENT_LIMIT = 10;
+
     @Mock
-    DocumentRepository documentRepository;
+    DocumentQueryService documentQueryService;
     @Mock
     CategoryService categoryService;
 
@@ -41,22 +47,30 @@ class DashboardServiceTest {
     // -------------------------------------------------------------------------
 
     private void stubEmpty() {
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(0L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
+        stubTotals(0L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(Map.of());
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
         when(categoryService.findAllCategoryNames(any(Sort.class))).thenReturn(List.of());
     }
 
-    /** Projection anónima para simular el resultado del GROUP BY. */
-    private static CategoryDocumentCount countRow(Long categoryId, long count) {
-        return new CategoryDocumentCount() {
-            @Override public Long getCategoryId() { return categoryId; }
-            @Override public Long getCount() { return count; }
-        };
+    private void stubTotals(long total, long thisMonth) {
+        when(documentQueryService.countVisible()).thenReturn(total);
+        when(documentQueryService.countVisibleUploadedSince(any(LocalDateTime.class))).thenReturn(thisMonth);
+    }
+
+    /** Conteos por categoría en el orden dado, como los devuelve el servicio de documentos. */
+    private static Map<Long, Long> counts(long... idCountPairs) {
+        Map<Long, Long> counts = new LinkedHashMap<>();
+        for (int i = 0; i < idCountPairs.length; i += 2) {
+            counts.put(idCountPairs[i], idCountPairs[i + 1]);
+        }
+        return counts;
+    }
+
+    private static DocumentSummaryResponseDto summary(Long id, String category) {
+        return new DocumentSummaryResponseDto(id, "Acta Consejo Directivo Marzo 2026", category, "Rectoría",
+                LocalDate.of(2026, 3, 15), DocumentFormat.PDF, 524288L, "Ana Admin",
+                TestFixtures.FIXED_CREATED_AT, "INTERNAL", "NOT_REQUIRED");
     }
 
     /** Projection anónima ligera id/name para el stub del dashboard. */
@@ -90,16 +104,9 @@ class DashboardServiceTest {
 
     @Test
     void getStats_returnsAggregateWithTopCategory_whenRepositoryHasDocuments() {
-        User admin = TestFixtures.userAdmin(10L);
-        Document doc = TestFixtures.documentActive(1L, TestFixtures.categoryActive(1L, "Actas"), admin);
-
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(29L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(5L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(countRow(1L, 18L), countRow(2L, 11L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(doc));
+        stubTotals(29L, 5L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(counts(1L, 18L, 2L, 11L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of(summary(1L, "Actas")));
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(nameView(1L, "Actas"), nameView(2L, "Informes")));
 
@@ -119,15 +126,10 @@ class DashboardServiceTest {
 
     @Test
     void getStats_calculatesPercentagesWithTwoDecimals() {
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(47L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(
-                        countRow(1L, 18L), countRow(2L, 11L), countRow(3L, 8L),
-                        countRow(4L, 6L), countRow(5L, 4L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
+        stubTotals(47L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection()))
+                .thenReturn(counts(1L, 18L, 2L, 11L, 3L, 8L, 4L, 6L, 5L, 4L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(
                         nameView(1L, "Actas"), nameView(2L, "Circulares"),
@@ -150,13 +152,9 @@ class DashboardServiceTest {
 
     @Test
     void getStats_excludesCategoriesWithoutActiveDocuments() {
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(10L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(countRow(1L, 10L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
+        stubTotals(10L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(counts(1L, 10L, 2L, 0L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(nameView(1L, "Actas"), nameView(2L, "Sin Documentos")));
 
@@ -172,13 +170,9 @@ class DashboardServiceTest {
 
     @Test
     void getStats_includesDocumentsFromInactiveCategories() {
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(3L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(countRow(99L, 3L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
+        stubTotals(3L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(counts(99L, 3L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(nameView(99L, "Categoría Inactiva")));
 
@@ -196,16 +190,10 @@ class DashboardServiceTest {
 
     @Test
     void getStats_recentDocumentsMapOnlySpecFields() {
-        User admin = TestFixtures.userAdmin(10L);
-        Document doc = TestFixtures.documentActive(42L, TestFixtures.categoryActive(1L, "Actas"), admin);
-
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(1L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(countRow(1L, 1L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(doc));
+        DocumentSummaryResponseDto doc = summary(42L, "Actas");
+        stubTotals(1L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(counts(1L, 1L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of(doc));
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(nameView(1L, "Actas")));
 
@@ -214,10 +202,10 @@ class DashboardServiceTest {
         assertThat(result.recentDocuments()).hasSize(1);
         var recent = result.recentDocuments().get(0);
         assertThat(recent.id()).isEqualTo(42L);
-        assertThat(recent.title()).isEqualTo(doc.getTitle());
+        assertThat(recent.title()).isEqualTo(doc.title());
         assertThat(recent.category()).isEqualTo("Actas");
-        assertThat(recent.responsibleArea()).isEqualTo(doc.getResponsibleArea());
-        assertThat(recent.fileFormat()).isEqualTo(doc.getFileFormat());
+        assertThat(recent.responsibleArea()).isEqualTo(doc.responsibleArea());
+        assertThat(recent.fileFormat()).isEqualTo(doc.fileFormat());
         assertThat(recent.createdAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
     }
 
@@ -227,13 +215,10 @@ class DashboardServiceTest {
 
     @Test
     void getStats_distributionOrderedByCountDesc() {
-        when(documentRepository.countByStatus(DocumentStatus.ACTIVE)).thenReturn(15L);
-        when(documentRepository.countUploadedSince(eq(DocumentStatus.ACTIVE), any(LocalDateTime.class)))
-                .thenReturn(0L);
-        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
-                .thenReturn(List.of(countRow(3L, 7L), countRow(1L, 5L), countRow(2L, 3L)));
-        when(documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE))
-                .thenReturn(List.of());
+        stubTotals(15L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection()))
+                .thenReturn(counts(3L, 7L, 1L, 5L, 2L, 3L));
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
         when(categoryService.findAllCategoryNames(any(Sort.class)))
                 .thenReturn(List.of(nameView(1L, "A"), nameView(2L, "B"), nameView(3L, "C")));
 
@@ -243,5 +228,34 @@ class DashboardServiceTest {
         assertThat(dist.get(0).categoryName()).isEqualTo("C");
         assertThat(dist.get(1).categoryName()).isEqualTo("A");
         assertThat(dist.get(2).categoryName()).isEqualTo("B");
+    }
+
+    // -------------------------------------------------------------------------
+    // HU-42: solo se consultan los documentos visibles
+    // -------------------------------------------------------------------------
+
+    @Test
+    void getStats_requestsRecentVisibleWithLimit10() {
+        stubEmpty();
+
+        dashboardService.getStats();
+
+        verify(documentQueryService).findRecentVisible(10);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getStats_passesAllCategoryIdsToCountVisibleByCategory() {
+        stubTotals(0L, 0L);
+        when(documentQueryService.countVisibleByCategory(anyCollection())).thenReturn(Map.of());
+        when(documentQueryService.findRecentVisible(RECENT_LIMIT)).thenReturn(List.of());
+        when(categoryService.findAllCategoryNames(any(Sort.class)))
+                .thenReturn(List.of(nameView(1L, "A"), nameView(2L, "B")));
+
+        dashboardService.getStats();
+
+        ArgumentCaptor<Collection<Long>> idsCaptor = ArgumentCaptor.forClass(Collection.class);
+        verify(documentQueryService).countVisibleByCategory(idsCaptor.capture());
+        assertThat(idsCaptor.getValue()).containsExactlyInAnyOrder(1L, 2L);
     }
 }

@@ -7,13 +7,15 @@ import co.edu.docurural.category.enums.CategoryStatus;
 import co.edu.docurural.category.repository.CategoryRepository;
 import co.edu.docurural.document.dto.ActiveFiltersResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.DocumentPageRequestDto;
+import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.document.mapper.DocumentMapper;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.repository.DocumentSpecifications;
 import co.edu.docurural.shared.audit.AuditContext;
-import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
 import co.edu.docurural.shared.util.MessageResolver;
@@ -60,44 +62,47 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
     private final MessageResolver messageResolver;
     private final SortingValidator sortingValidator;
     private final DocumentMapper documentMapper;
+    private final DocumentViewerResolver documentViewerResolver;
 
     @Override
     @Transactional(readOnly = true)
     public DocumentListResponseDto search(
-            String q, Long categoryId, String responsibleArea,
-            LocalDate dateFrom, LocalDate dateTo, Long uploadedBy,
-            Integer page, Integer size, String sortBy, String sortDir,
-            boolean actorIsAdmin, AuditContext audit) {
+            DocumentSearchFiltersDto filters, DocumentPageRequestDto paging, AuditContext audit) {
 
-        String normalizedQ = trimToNull(q);
-        String normalizedArea = trimToNull(responsibleArea);
-        validateSearchParams(normalizedQ, dateFrom, dateTo);
+        String normalizedQ = trimToNull(filters.q());
+        String normalizedArea = trimToNull(filters.responsibleArea());
+        validateSearchParams(normalizedQ, filters.dateFrom(), filters.dateTo());
+        DocumentWorkflowStatus workflowStatus = resolveWorkflowStatus(filters.workflowStatus());
 
-        Long uploadedByEffective = actorIsAdmin ? uploadedBy : null;
+        DocumentViewer viewer = documentViewerResolver.current();
+        Long uploadedByEffective = viewer.isAdmin() ? filters.uploadedBy() : null;
 
-        Pageable pageable = sortingValidator.resolvePageable(page, size, sortBy, sortDir, PAGEABLE_CONFIG);
+        Pageable pageable = sortingValidator.resolvePageable(
+                paging.page(), paging.size(), paging.sortBy(), paging.sortDir(), PAGEABLE_CONFIG);
 
         int resolvedPage = pageable.getPageNumber() + 1;
         int resolvedSize = pageable.getPageSize();
 
         Specification<Document> spec = Specification.where(DocumentSpecifications.isActive())
+                .and(DocumentSpecifications.visibleTo(viewer))
                 .and(DocumentSpecifications.matchesText(normalizedQ))
-                .and(DocumentSpecifications.categoryIdEquals(categoryId))
+                .and(DocumentSpecifications.categoryIdEquals(filters.categoryId()))
                 .and(DocumentSpecifications.responsibleAreaContains(normalizedArea))
-                .and(DocumentSpecifications.documentDateGte(dateFrom))
-                .and(DocumentSpecifications.documentDateLte(dateTo))
+                .and(DocumentSpecifications.documentDateGte(filters.dateFrom()))
+                .and(DocumentSpecifications.documentDateLte(filters.dateTo()))
                 .and(DocumentSpecifications.uploadedByEquals(uploadedByEffective))
-                .and(actorIsAdmin ? null : DocumentSpecifications.sensitivityLevelEquals(SensitivityLevel.INTERNAL));
+                .and(DocumentSpecifications.workflowStatusEquals(workflowStatus));
 
         Page<Document> result = documentRepository.findAll(spec, pageable);
 
         log.debug("Búsqueda documentos: q='{}' categoryId={} responsibleArea='{}' dateFrom={} dateTo={} "
-                        + "uploadedBy={} page={} size={} total={}",
-                normalizedQ, categoryId, normalizedArea, dateFrom, dateTo,
-                uploadedByEffective, resolvedPage, resolvedSize, result.getTotalElements());
+                        + "uploadedBy={} workflowStatus={} page={} size={} total={}",
+                normalizedQ, filters.categoryId(), normalizedArea, filters.dateFrom(), filters.dateTo(),
+                uploadedByEffective, workflowStatus, resolvedPage, resolvedSize, result.getTotalElements());
 
         ActiveFiltersResponseDto activeFilters = buildActiveFilters(
-                categoryId, normalizedArea, dateFrom, dateTo, uploadedByEffective);
+                filters.categoryId(), normalizedArea, filters.dateFrom(), filters.dateTo(),
+                uploadedByEffective, workflowStatus);
 
         if (normalizedQ != null) {
             activityLogService.record(
@@ -110,7 +115,9 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
 
     @Override
     @Transactional(readOnly = true)
-    public FilterOptionsResponseDto getFilterOptions(boolean actorIsAdmin) {
+    public FilterOptionsResponseDto getFilterOptions() {
+        DocumentViewer viewer = documentViewerResolver.current();
+
         List<FilterOptionsResponseDto.CategoryOption> categories = categoryRepository.findAll().stream()
                 .filter(c -> c.getStatus() == CategoryStatus.ACTIVE)
                 .sorted(Comparator.comparing(Category::getName))
@@ -118,7 +125,7 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
                 .toList();
 
         List<FilterOptionsResponseDto.UserOption> users = null;
-        if (actorIsAdmin) {
+        if (viewer.isAdmin()) {
             users = userRepository.findAll().stream()
                     .filter(u -> u.getStatus() == UserStatus.ACTIVE)
                     .sorted(Comparator.comparing(User::getFullName))
@@ -126,15 +133,21 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
                     .toList();
         }
 
-        return new FilterOptionsResponseDto(categories, users);
+        List<String> workflowStatuses = viewer.visibleWorkflowStatuses().stream()
+                .map(DocumentWorkflowStatus::name)
+                .toList();
+
+        return new FilterOptionsResponseDto(categories, users, workflowStatuses);
     }
 
     private ActiveFiltersResponseDto buildActiveFilters(
             Long categoryId, String responsibleArea,
-            LocalDate dateFrom, LocalDate dateTo, Long uploadedByEffective) {
+            LocalDate dateFrom, LocalDate dateTo, Long uploadedByEffective,
+            DocumentWorkflowStatus workflowStatus) {
 
         boolean hasFilters = categoryId != null || responsibleArea != null
-                || dateFrom != null || dateTo != null || uploadedByEffective != null;
+                || dateFrom != null || dateTo != null || uploadedByEffective != null
+                || workflowStatus != null;
 
         if (!hasFilters) return null;
 
@@ -152,7 +165,8 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
                     .orElse(null);
         }
 
-        return new ActiveFiltersResponseDto(categoryId, categoryName, responsibleArea, dateFrom, dateTo, uploadedByName);
+        return new ActiveFiltersResponseDto(categoryId, categoryName, responsibleArea, dateFrom, dateTo,
+                uploadedByName, workflowStatus != null ? workflowStatus.name() : null);
     }
 
     private String buildSearchDetail(String q, ActiveFiltersResponseDto activeFilters, long totalResults) {
@@ -167,6 +181,7 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
         if (f.dateFrom() != null) append(sb, "desde=" + f.dateFrom());
         if (f.dateTo() != null) append(sb, "hasta=" + f.dateTo());
         if (f.uploadedByName() != null) append(sb, "subidoPor=" + f.uploadedByName());
+        if (f.workflowStatus() != null) append(sb, "estado=" + f.workflowStatus());
         return sb.isEmpty() ? "sin filtros" : sb.toString();
     }
 
@@ -179,6 +194,14 @@ public class DocumentSearchServiceImpl implements DocumentSearchService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isBlank() ? null : trimmed;
+    }
+
+    private DocumentWorkflowStatus resolveWorkflowStatus(String rawWorkflowStatus) {
+        String trimmed = trimToNull(rawWorkflowStatus);
+        if (trimmed == null) return null;
+        return DocumentWorkflowStatus.parse(trimmed)
+                .orElseThrow(() -> new BusinessRuleException(BusinessErrorCode.INVALID_ARGUMENT,
+                        messageResolver.get("document.search.workflow-status.invalid")));
     }
 
     private void validateSearchParams(String normalizedQ, LocalDate dateFrom, LocalDate dateTo) {

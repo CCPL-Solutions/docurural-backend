@@ -10,7 +10,8 @@ src/main/resources/db/migration/
 ├── V2__seed_categories.sql                      # Carga las 8 categorías documentales predefinidas
 ├── V3__add_can_approve_to_users.sql             # users.can_approve + CHECK que lo prohíbe en READER (HU-32)
 ├── V4__add_requires_approval_to_categories.sql  # categories.requires_approval, false por defecto (HU-31)
-└── V5__add_workflow_status_to_documents.sql     # documents.workflow_status + cycle_number; activos → APPROVED (HU-33)
+├── V5__add_workflow_status_to_documents.sql     # documents.workflow_status + cycle_number; activos → APPROVED (HU-33)
+└── V6__reset_migrated_documents_to_not_required.sql  # APPROVED → NOT_REQUIRED: corrige V5 según D-08 v1.1 (HU-42)
 ```
 
 El modo DDL de Hibernate es `validate`: **nunca crea ni modifica tablas automáticamente**. Cualquier cambio de
@@ -52,8 +53,12 @@ y `requires_approval: a → b` (`EDIT_CATEGORY`).
 
 Al cargar, el backend fija `DRAFT` si la categoría tiene `requires_approval = true` en ese momento y `NOT_REQUIRED`
 en caso contrario (HU-33); el cliente no puede enviarlo y editar la categoría del documento no lo recalcula. La
-entrada `UPLOAD` de `activity_log.detail` añade `; workflow_status: X`. Tras la migración `V5`, los documentos
-activos existentes quedan en `APPROVED` (sin aprobador registrado) y los eliminados en `NOT_REQUIRED`.
+entrada `UPLOAD` de `activity_log.detail` añade `; workflow_status: X`. La migración `V5` dejó los documentos activos
+existentes en `APPROVED`; `V6` los devuelve a `NOT_REQUIRED` (D-08 v1.1), de modo que todos los documentos previos al
+flujo quedan Sin flujo. Solo es válida mientras no exista la aprobación (HU-37).
+
+El `ACCESS_DENIED` por estado del flujo (HU-42) usa el detalle `document_id: X, workflow_status: Y, user_role: Z`; el
+de sensibilidad conserva `document_id: X, sensitivity_level: Y, user_role: Z`.
 
 ## Enums de dominio
 

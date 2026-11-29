@@ -7,10 +7,8 @@ import co.edu.docurural.dashboard.dto.DashboardStatsResponseDto;
 import co.edu.docurural.dashboard.dto.RecentDocumentResponseDto;
 import co.edu.docurural.dashboard.dto.SummaryResponseDto;
 import co.edu.docurural.dashboard.dto.TopCategoryResponseDto;
-import co.edu.docurural.document.entity.Document;
-import co.edu.docurural.document.enums.DocumentStatus;
-import co.edu.docurural.document.repository.DocumentRepository;
-import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
+import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
+import co.edu.docurural.document.service.DocumentQueryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -27,46 +25,47 @@ import java.util.stream.Collectors;
 /**
  * Agrega y expone los datos del dashboard (DSH-01).
  *
- * <p>Resuelve en una sola transacción de solo lectura: totales del repositorio,
- * distribución por categoría y los 10 documentos más recientes (HU-24, HU-25, HU-26).
- * Los nombres de categorías se obtienen a través de {@link CategoryService} para
- * respetar la independencia de módulos.
+ * <p>Resuelve en una sola transacción de solo lectura: totales, distribución por categoría y los
+ * 10 documentos más recientes (HU-24, HU-25, HU-26), todos calculados solo sobre los documentos
+ * visibles para el usuario autenticado (HU-29 + HU-42). Los documentos se consultan a través de
+ * {@link DocumentQueryService} y los nombres de categorías a través de {@link CategoryService}
+ * para respetar la independencia de módulos.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class DashboardServiceImpl implements DashboardService {
 
-    private final DocumentRepository documentRepository;
+    private static final int RECENT_DOCUMENTS_LIMIT = 10;
+
+    private final DocumentQueryService documentQueryService;
     private final CategoryService categoryService;
 
     @Override
     @Transactional(readOnly = true)
     public DashboardStatsResponseDto getStats() {
-        long totalActive = documentRepository.countByStatus(DocumentStatus.ACTIVE);
+        long totalActive = documentQueryService.countVisible();
 
         LocalDateTime firstOfMonth = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-        long thisMonth = documentRepository.countUploadedSince(DocumentStatus.ACTIVE, firstOfMonth);
-
-        List<CategoryDocumentCount> countRows =
-                documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE);
-        Map<Long, Long> countByCategory = countRows.stream()
-                .collect(Collectors.toMap(CategoryDocumentCount::getCategoryId,
-                                          CategoryDocumentCount::getCount));
+        long thisMonth = documentQueryService.countVisibleUploadedSince(firstOfMonth);
 
         Map<Long, String> nameByCategory = categoryService
                 .findAllCategoryNames(Sort.by("name")).stream()
                 .collect(Collectors.toMap(CategoryNameView::getId, CategoryNameView::getName));
 
+        Map<Long, Long> countByCategory = documentQueryService.countVisibleByCategory(nameByCategory.keySet())
+                .entrySet().stream()
+                .filter(entry -> entry.getValue() > 0)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+
         TopCategoryResponseDto topCategory = buildTopCategory(countByCategory, nameByCategory, totalActive);
         List<CategoryDistributionItemResponseDto> distribution =
                 buildDistribution(countByCategory, nameByCategory, totalActive);
 
-        List<Document> recentDocs =
-                documentRepository.findTop10ByStatusOrderByCreatedAtDesc(DocumentStatus.ACTIVE);
-        List<RecentDocumentResponseDto> recentDocuments = recentDocs.stream()
-                .map(DashboardServiceImpl::toRecentDocumentResponse)
-                .toList();
+        List<RecentDocumentResponseDto> recentDocuments =
+                documentQueryService.findRecentVisible(RECENT_DOCUMENTS_LIMIT).stream()
+                        .map(DashboardServiceImpl::toRecentDocumentResponse)
+                        .toList();
 
         SummaryResponseDto summary = new SummaryResponseDto(totalActive, thisMonth, topCategory);
         return new DashboardStatsResponseDto(summary, distribution, recentDocuments);
@@ -107,13 +106,13 @@ public class DashboardServiceImpl implements DashboardService {
                 .toList();
     }
 
-    private static RecentDocumentResponseDto toRecentDocumentResponse(Document doc) {
+    private static RecentDocumentResponseDto toRecentDocumentResponse(DocumentSummaryResponseDto doc) {
         return new RecentDocumentResponseDto(
-                doc.getId(),
-                doc.getTitle(),
-                doc.getCategory().getName(),
-                doc.getResponsibleArea(),
-                doc.getFileFormat(),
-                doc.getCreatedAt());
+                doc.id(),
+                doc.title(),
+                doc.category(),
+                doc.responsibleArea(),
+                doc.fileFormat(),
+                doc.createdAt());
     }
 }
