@@ -9,6 +9,8 @@ import co.edu.docurural.document.dto.DocumentPageRequestDto;
 import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
+import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
+import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.enums.DocumentFormat;
@@ -17,11 +19,13 @@ import co.edu.docurural.document.service.DocumentCommandService;
 import co.edu.docurural.document.service.DocumentContentService;
 import co.edu.docurural.document.service.DocumentQueryService;
 import co.edu.docurural.document.service.DocumentSearchService;
+import co.edu.docurural.document.service.DocumentWorkflowService;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.audit.AuditContextResolver;
 import co.edu.docurural.shared.config.SecurityConfig;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
+import co.edu.docurural.shared.exception.ConflictException;
 import co.edu.docurural.shared.exception.FileStorageException;
 import co.edu.docurural.shared.exception.GlobalExceptionHandler;
 import co.edu.docurural.shared.util.ContentDispositionResolver;
@@ -36,7 +40,9 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ByteArrayResource;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -48,11 +54,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -84,6 +93,8 @@ class DocumentControllerWebMvcTest {
     DocumentContentService documentContentService;
     @MockitoBean
     DocumentBatchService documentBatchService;
+    @MockitoBean
+    DocumentWorkflowService documentWorkflowService;
     @MockitoBean
     AuditContextResolver auditContextResolver;
 
@@ -374,7 +385,8 @@ class DocumentControllerWebMvcTest {
                 LocalDateTime.of(2026, 4, 10, 9, 30),
                 "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7",
                 "INTERNAL",
-                "NOT_REQUIRED");
+                "NOT_REQUIRED",
+                null);
 
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
@@ -828,7 +840,8 @@ class DocumentControllerWebMvcTest {
                 LocalDateTime.of(2026, 4, 10, 9, 30),
                 null,
                 "INTERNAL",
-                "DRAFT");
+                "DRAFT",
+                null);
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
         mockMvc.perform(get("/documents/48"))
@@ -881,5 +894,138 @@ class DocumentControllerWebMvcTest {
                 "INTERNAL",
                 "DRAFT",
                 "Documento cargado como borrador");
+    }
+
+    // ------------------------------------------------------------------
+    // POST /documents/{id}/submit (HU-35)
+    // ------------------------------------------------------------------
+
+    private static final LocalDateTime SUBMITTED_AT = LocalDateTime.of(2026, 11, 29, 10, 15, 30);
+
+    private static SubmitDocumentResponseDto submitResponse() {
+        return new SubmitDocumentResponseDto(48L, "IN_REVIEW", 1, SUBMITTED_AT, "Documento enviado a revisión");
+    }
+
+    @Test
+    void submit_returns200_withResponseBody() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"Revisar pág. 2\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(48))
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.cycleNumber").value(1))
+                .andExpect(jsonPath("$.submittedAt").value("2026-11-29T10:15:30"))
+                .andExpect(jsonPath("$.message").value("Documento enviado a revisión"));
+
+        ArgumentCaptor<SubmitDocumentRequestDto> captor = ArgumentCaptor.forClass(SubmitDocumentRequestDto.class);
+        verify(documentWorkflowService).submitForReview(eq(48L), captor.capture(), eq(EDITOR_AUDIT));
+        assertThat(captor.getValue().note()).isEqualTo("Revisar pág. 2");
+    }
+
+    @Test
+    void submit_returns200_whenBodyIsOmitted() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), isNull(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"));
+
+        verify(documentWorkflowService).submitForReview(eq(48L), isNull(), eq(EDITOR_AUDIT));
+    }
+
+    @Test
+    void submit_returns400_whenNoteExceeds500Chars() throws Exception {
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"" + "a".repeat(501) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void submit_accepts500CharNote_atLimit() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"" + "a".repeat(500) + "\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void submit_returns403_whenServiceRejectsAuthorship() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), any()))
+                .thenThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                        "No tiene permisos para enviar este documento"));
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("No tiene permisos para enviar este documento"));
+    }
+
+    @Test
+    void submit_requiresAdminOrEditorRole() throws Exception {
+        // En @WebMvcTest la seguridad está desactivada: la regla de rol se verifica en la anotación.
+        PreAuthorize rule = DocumentController.class
+                .getMethod("submit", Long.class, SubmitDocumentRequestDto.class, HttpServletRequest.class)
+                .getAnnotation(PreAuthorize.class);
+
+        assertThat(rule).isNotNull();
+        assertThat(rule.value()).isEqualTo("hasAnyRole('ADMIN', 'EDITOR')");
+    }
+
+    @Test
+    void submit_returns409_whenDocumentIsNotDraft() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), any()))
+                .thenThrow(new ConflictException("El documento ya no está en borrador. Actualice la pantalla"));
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("El documento ya no está en borrador. Actualice la pantalla"));
+    }
+
+    @Test
+    void submit_returns404_whenDocumentNotFound() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(99L), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
+
+        mockMvc.perform(post("/documents/99/submit"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void getById_includesSubmittedAt_whenPresent() throws Exception {
+        DocumentDetailResponseDto response = new DocumentDetailResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Acta de reunión",
+                new DocumentDetailResponseDto.CategoryRef(1L, "Actas"),
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
+                LocalDateTime.of(2026, 4, 10, 9, 30),
+                null,
+                "INTERNAL",
+                "IN_REVIEW",
+                SUBMITTED_AT);
+        when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
+
+        mockMvc.perform(get("/documents/48"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.submittedAt").value("2026-11-29T10:15:30"));
     }
 }

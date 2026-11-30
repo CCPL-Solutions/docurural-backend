@@ -2,9 +2,11 @@ package co.edu.docurural.document.mapper;
 
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.support.TestFixtures;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,7 +74,7 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentActive(48L, category, user);
         doc.setFileHash("3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7");
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
 
         assertThat(response.id()).isEqualTo(48L);
         assertThat(response.title()).isEqualTo(doc.getTitle());
@@ -96,14 +99,14 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentActive(48L, category, user);
         doc.setDescription(null);
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
 
         assertThat(response.description()).isNull();
     }
 
     @Test
     void toDetailResponse_throwsOnNullDocument() {
-        assertThatThrownBy(() -> mapper.toDetailResponse(null))
+        assertThatThrownBy(() -> mapper.toDetailResponse(null, null))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -213,7 +216,7 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentDraft(48L,
                 TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
 
         assertThat(response.workflowStatus()).isEqualTo("DRAFT");
     }
@@ -224,7 +227,44 @@ class DocumentMapperTest {
                 TestFixtures.categoryActive(1L, "Actas"), TestFixtures.userAdmin(10L));
         doc.setWorkflowStatus(null);
 
-        assertThat(mapper.toDetailResponse(doc).workflowStatus()).isNull();
+        assertThat(mapper.toDetailResponse(doc, null).workflowStatus()).isNull();
+    }
+
+    @Test
+    void toDetailResponse_mapsSubmittedAt_whenProvided() {
+        Document doc = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
+        LocalDateTime submittedAt = LocalDateTime.of(2026, 11, 29, 10, 15, 30);
+
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, submittedAt);
+
+        assertThat(response.submittedAt()).isEqualTo(submittedAt);
+        assertThat(response.id()).isEqualTo(48L);
+        assertThat(response.createdAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+    }
+
+    @Test
+    void toDetailResponse_leavesSubmittedAtNull_whenNull() {
+        Document doc = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
+
+        assertThat(mapper.toDetailResponse(doc, null).submittedAt()).isNull();
+    }
+
+    @Test
+    void toSubmitResponse_mapsIdStatusCycleDateAndMessage() {
+        Document doc = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
+        doc.setCycleNumber(2);
+        DocumentApprovalEvent event = TestFixtures.approvalEventSubmitted(500L, 48L, 2, 20L);
+
+        SubmitDocumentResponseDto response = mapper.toSubmitResponse(doc, event, "Documento enviado a revisión");
+
+        assertThat(response.id()).isEqualTo(48L);
+        assertThat(response.workflowStatus()).isEqualTo("IN_REVIEW");
+        assertThat(response.cycleNumber()).isEqualTo(2);
+        assertThat(response.submittedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+        assertThat(response.message()).isEqualTo("Documento enviado a revisión");
     }
 
     @Test

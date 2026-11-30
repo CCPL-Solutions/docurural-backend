@@ -5,7 +5,10 @@ import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
 import co.edu.docurural.document.enums.DocumentStatus;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
+import co.edu.docurural.document.repository.DocumentApprovalEventRepository;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
 import co.edu.docurural.shared.audit.AuditContext;
@@ -17,6 +20,8 @@ import co.edu.docurural.document.mapper.DocumentMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mapstruct.factory.Mappers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -43,6 +48,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -61,6 +67,8 @@ class DocumentQueryServiceTest {
     DocumentAccessValidator documentAccessValidator;
     @Mock
     DocumentViewerResolver documentViewerResolver;
+    @Mock
+    DocumentApprovalEventRepository documentApprovalEventRepository;
     @Spy
     DocumentMapper documentMapper = Mappers.getMapper(DocumentMapper.class);
 
@@ -164,6 +172,59 @@ class DocumentQueryServiceTest {
         DocumentDetailResponseDto response = documentQueryService.findDetailById(48L, AUDIT);
 
         assertThat(response.workflowStatus()).isEqualTo("DRAFT");
+    }
+
+    // ------------------------------------------------------------------
+    // HU-35: fecha del envío en curso en la ficha
+    // ------------------------------------------------------------------
+
+    @Test
+    void findDetailById_includesSubmittedAt_whenInReview() {
+        Document doc = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(ACTOR_ID));
+        doc.setCycleNumber(1);
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentApprovalEventRepository.findFirstByDocumentIdAndCycleNumberAndEventType(
+                48L, 1, DocumentApprovalEventType.SUBMITTED))
+                .thenReturn(Optional.of(TestFixtures.approvalEventSubmitted(500L, 48L, 1, ACTOR_ID)));
+
+        DocumentDetailResponseDto response = documentQueryService.findDetailById(48L, AUDIT);
+
+        assertThat(response.submittedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+    }
+
+    @Test
+    void findDetailById_returnsNullSubmittedAt_whenInReviewWithoutEvent() {
+        Document doc = TestFixtures.documentInReview(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(ACTOR_ID));
+        doc.setCycleNumber(1);
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentApprovalEventRepository.findFirstByDocumentIdAndCycleNumberAndEventType(
+                48L, 1, DocumentApprovalEventType.SUBMITTED)).thenReturn(Optional.empty());
+
+        assertThat(documentQueryService.findDetailById(48L, AUDIT).submittedAt()).isNull();
+    }
+
+    @Test
+    void findDetailById_returnsNullSubmittedAt_whenDraft() {
+        Document doc = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(ACTOR_ID));
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+
+        assertThat(documentQueryService.findDetailById(48L, AUDIT).submittedAt()).isNull();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentWorkflowStatus.class, names = {"DRAFT", "NOT_REQUIRED", "APPROVED", "ARCHIVED"})
+    void findDetailById_doesNotQueryEvents_whenNotInReview(DocumentWorkflowStatus status) {
+        Document doc = TestFixtures.documentActive(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(ACTOR_ID));
+        doc.setWorkflowStatus(status);
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+
+        documentQueryService.findDetailById(48L, AUDIT);
+
+        verifyNoInteractions(documentApprovalEventRepository);
     }
 
     // ------------------------------------------------------------------

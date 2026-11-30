@@ -9,6 +9,8 @@ import co.edu.docurural.document.dto.DocumentListResponseDto;
 import co.edu.docurural.document.dto.DocumentPageRequestDto;
 import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
+import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
+import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
@@ -18,6 +20,7 @@ import co.edu.docurural.document.service.DocumentCommandService;
 import co.edu.docurural.document.service.DocumentContentService;
 import co.edu.docurural.document.service.DocumentQueryService;
 import co.edu.docurural.document.service.DocumentSearchService;
+import co.edu.docurural.document.service.DocumentWorkflowService;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.audit.AuditContextResolver;
 import co.edu.docurural.shared.dto.ApiErrorResponseDto;
@@ -76,6 +79,7 @@ public class DocumentController {
     private final DocumentSearchService documentSearchService;
     private final DocumentContentService documentContentService;
     private final DocumentBatchService documentBatchService;
+    private final DocumentWorkflowService documentWorkflowService;
     private final AuditContextResolver auditContextResolver;
     private final ContentDispositionResolver contentDispositionResolver;
 
@@ -276,6 +280,52 @@ public class DocumentController {
         log.debug("DELETE /documents/{}", id);
         DeleteDocumentResponseDto response = documentCommandService.deleteLogical(
                 id, auditContextResolver.resolve(httpRequest));
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * HU-35: envía a revisión un documento en Borrador (200).
+     *
+     * <p>El cuerpo es opcional: sin él, el envío se registra sin nota. No se declara {@code consumes}
+     * para aceptar también la solicitud sin cuerpo ni {@code Content-Type}.
+     */
+    @Operation(
+            summary = "Enviar documento a revisión",
+            description = "HU-35 — Pasa un documento de DRAFT a IN_REVIEW y registra el evento SUBMITTED. "
+                    + "Solo el autor o un ADMIN.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Documento enviado a revisión",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = SubmitDocumentResponseDto.class))),
+            @ApiResponse(responseCode = "400", description = "La nota supera los 500 caracteres",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "401", description = "Token ausente o expirado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "403", description = "Rol READER, documento no visible para el usuario "
+                    + "o EDITOR que no es el autor",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "404", description = "No existe un documento activo con el ID indicado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "409", description = "El documento ya no está en borrador",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "500", description = "Error interno del servidor",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class)))
+    })
+    @PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")
+    @PostMapping("/{id}/submit")
+    public ResponseEntity<SubmitDocumentResponseDto> submit(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) SubmitDocumentRequestDto request,
+            HttpServletRequest httpRequest) {
+        log.debug("POST /documents/{}/submit", id);
+        SubmitDocumentResponseDto response = documentWorkflowService.submitForReview(
+                id, request, auditContextResolver.resolve(httpRequest));
         return ResponseEntity.ok(response);
     }
 
