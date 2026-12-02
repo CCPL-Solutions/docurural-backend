@@ -3,9 +3,11 @@ package co.edu.docurural.document.service;
 import co.edu.docurural.activitylog.service.ActivityLogService;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
+import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.repository.DocumentRepository;
+import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.exception.ResourceNotFoundException;
 import co.edu.docurural.shared.util.MessageResolver;
@@ -18,17 +20,28 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +59,8 @@ class DocumentQueryServiceTest {
     ActivityLogService activityLogService;
     @Mock
     DocumentAccessValidator documentAccessValidator;
+    @Mock
+    DocumentViewerResolver documentViewerResolver;
     @Spy
     DocumentMapper documentMapper = Mappers.getMapper(DocumentMapper.class);
 
@@ -93,5 +108,139 @@ class DocumentQueryServiceTest {
 
         assertThatThrownBy(() -> documentQueryService.findDetailById(99L, AUDIT))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    // ------------------------------------------------------------------
+    // Conteos por categoría — consumidos por CategoryService (Principio I)
+    // ------------------------------------------------------------------
+
+    @Test
+    void getActiveCountsByCategory_returnsMapKeyedByCategoryId_whenRepositoryReturnsRows() {
+        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
+                .thenReturn(List.of(countRow(1L, 23L), countRow(5L, 7L)));
+
+        Map<Long, Long> counts = documentQueryService.getActiveCountsByCategory();
+
+        assertThat(counts).containsOnly(entry(1L, 23L), entry(5L, 7L));
+    }
+
+    @Test
+    void getActiveCountsByCategory_returnsEmptyMap_whenNoActiveDocuments() {
+        when(documentRepository.countActiveByCategoryId(DocumentStatus.ACTIVE))
+                .thenReturn(List.of());
+
+        assertThat(documentQueryService.getActiveCountsByCategory()).isEmpty();
+    }
+
+    @Test
+    void getActiveCountByCategory_returnsRepositoryCount_whenCategoryHasActiveDocuments() {
+        when(documentRepository.countByCategoryIdAndStatus(1L, DocumentStatus.ACTIVE))
+                .thenReturn(15L);
+
+        assertThat(documentQueryService.getActiveCountByCategory(1L)).isEqualTo(15L);
+    }
+
+    @Test
+    void getActiveCountByCategory_returnsZero_whenCategoryHasNoActiveDocuments() {
+        when(documentRepository.countByCategoryIdAndStatus(2L, DocumentStatus.ACTIVE))
+                .thenReturn(0L);
+
+        assertThat(documentQueryService.getActiveCountByCategory(2L)).isZero();
+    }
+
+    private static CategoryDocumentCount countRow(Long categoryId, long count) {
+        return new CategoryDocumentCount() {
+            @Override public Long getCategoryId() { return categoryId; }
+            @Override public Long getCount() { return count; }
+        };
+    }
+
+    @Test
+    void findDetailById_returnsWorkflowStatus_whenDocumentIsDraft() {
+        Document doc = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(ACTOR_ID));
+        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+
+        DocumentDetailResponseDto response = documentQueryService.findDetailById(48L, AUDIT);
+
+        assertThat(response.workflowStatus()).isEqualTo("DRAFT");
+    }
+
+    // ------------------------------------------------------------------
+    // HU-42: conteos y recientes visibles para el dashboard
+    // ------------------------------------------------------------------
+
+    @Test
+    void countVisible_countsWithVisibilitySpecification() {
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerReader(ACTOR_ID));
+        when(documentRepository.count(any(Specification.class))).thenReturn(7L);
+
+        long total = documentQueryService.countVisible();
+
+        assertThat(total).isEqualTo(7L);
+        verify(documentViewerResolver).current();
+    }
+
+    @Test
+    void countVisibleUploadedSince_countsWithVisibilityAndDate() {
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerEditor(ACTOR_ID));
+        when(documentRepository.count(any(Specification.class))).thenReturn(3L);
+
+        long total = documentQueryService.countVisibleUploadedSince(LocalDateTime.of(2026, 11, 1, 0, 0));
+
+        assertThat(total).isEqualTo(3L);
+        verify(documentRepository).count(any(Specification.class));
+    }
+
+    @Test
+    void countVisibleByCategory_returnsOneEntryPerCategoryId() {
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerAdmin(ACTOR_ID));
+        when(documentRepository.count(any(Specification.class))).thenReturn(4L, 0L);
+
+        Map<Long, Long> counts = documentQueryService.countVisibleByCategory(List.of(1L, 2L));
+
+        assertThat(counts).containsExactly(entry(1L, 4L), entry(2L, 0L));
+        verify(documentViewerResolver, times(1)).current();
+    }
+
+    @Test
+    void countVisibleByCategory_returnsEmptyMap_whenNoCategoryIds() {
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerAdmin(ACTOR_ID));
+
+        assertThat(documentQueryService.countVisibleByCategory(List.of())).isEmpty();
+
+        verify(documentRepository, never()).count(any(Specification.class));
+    }
+
+    @Test
+    void findRecentVisible_requestsFirstPageSortedByCreatedAtDesc() {
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerAdmin(ACTOR_ID));
+        when(documentRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        documentQueryService.findRecentVisible(10);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(documentRepository).findAll(any(Specification.class), pageableCaptor.capture());
+        Pageable pageable = pageableCaptor.getValue();
+        assertThat(pageable.getPageNumber()).isZero();
+        assertThat(pageable.getPageSize()).isEqualTo(10);
+        assertThat(pageable.getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "createdAt"));
+    }
+
+    @Test
+    void findRecentVisible_mapsToSummary() {
+        Document doc = TestFixtures.documentDraft(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(ACTOR_ID));
+        Page<Document> page = new PageImpl<>(List.of(doc));
+        when(documentViewerResolver.current()).thenReturn(TestFixtures.viewerAdmin(ACTOR_ID));
+        when(documentRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(page);
+
+        List<DocumentSummaryResponseDto> recent = documentQueryService.findRecentVisible(10);
+
+        assertThat(recent).hasSize(1);
+        assertThat(recent.get(0).id()).isEqualTo(48L);
+        assertThat(recent.get(0).category()).isEqualTo("Actas");
+        assertThat(recent.get(0).workflowStatus()).isEqualTo("DRAFT");
     }
 }

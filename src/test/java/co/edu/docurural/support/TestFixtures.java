@@ -11,6 +11,8 @@ import co.edu.docurural.document.dto.UploadDocumentRequestDto;
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
+import co.edu.docurural.document.service.DocumentViewer;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.user.entity.User;
 import co.edu.docurural.user.enums.UserRole;
@@ -53,6 +55,31 @@ public final class TestFixtures {
                 .build();
     }
 
+    public static User userApprover(Long id) {
+        return User.builder()
+                .id(id)
+                .fullName("Aida Aprobadora")
+                .email("aida.aprobadora@docurural.edu.co")
+                .passwordHash("$2a$10$hashedApproverPwd")
+                .role(UserRole.EDITOR)
+                .status(UserStatus.ACTIVE)
+                .canApprove(true)
+                .createdAt(FIXED_CREATED_AT)
+                .build();
+    }
+
+    public static User userReader(Long id) {
+        return User.builder()
+                .id(id)
+                .fullName("Rita Reader")
+                .email("rita.reader@docurural.edu.co")
+                .passwordHash("$2a$10$hashedReaderPwd")
+                .role(UserRole.READER)
+                .status(UserStatus.ACTIVE)
+                .createdAt(FIXED_CREATED_AT)
+                .build();
+    }
+
     public static User userInactive(Long id) {
         return User.builder()
                 .id(id)
@@ -71,22 +98,33 @@ public final class TestFixtures {
 
     public static CreateUserRequestDto createUserRequest(
             String fullName, String email, String password, UserRole role) {
-        return new CreateUserRequestDto(fullName, email, password, password, role);
+        return new CreateUserRequestDto(fullName, email, password, password, role, null);
     }
 
     public static CreateUserRequestDto createUserRequest(
             String fullName, String email, String password, String confirmPassword, UserRole role) {
-        return new CreateUserRequestDto(fullName, email, password, confirmPassword, role);
+        return new CreateUserRequestDto(fullName, email, password, confirmPassword, role, null);
     }
 
     public static UpdateUserRequestDto updateUserRequest(
             String fullName, String email, UserRole role) {
-        return new UpdateUserRequestDto(fullName, email, role, null, null);
+        return new UpdateUserRequestDto(fullName, email, role, null, null, null);
     }
 
     public static UpdateUserRequestDto updateUserRequest(
             String fullName, String email, UserRole role, String password, String confirmPassword) {
-        return new UpdateUserRequestDto(fullName, email, role, password, confirmPassword);
+        return new UpdateUserRequestDto(fullName, email, role, password, confirmPassword, null);
+    }
+
+    public static CreateUserRequestDto createUserRequest(UserRole role, Boolean canApprove) {
+        return new CreateUserRequestDto(
+                "Nora Nueva", "nora.nueva@docurural.edu.co",
+                "Supersecreta1!", "Supersecreta1!", role, canApprove);
+    }
+
+    public static UpdateUserRequestDto updateUserRequest(UserRole role, Boolean canApprove) {
+        return new UpdateUserRequestDto(
+                "Erik Editor", "erik.editor@docurural.edu.co", role, null, null, canApprove);
     }
 
     public static UpdateStatusRequestDto updateStatusRequest(UserStatus status) {
@@ -138,22 +176,44 @@ public final class TestFixtures {
                 .build();
     }
 
+    public static Category categoryRequiringApproval(Long id, String name) {
+        return Category.builder()
+                .id(id)
+                .name(name)
+                .description(null)
+                .status(CategoryStatus.ACTIVE)
+                .defaultSensitivityLevel(SensitivityLevel.INTERNAL)
+                .createdAt(FIXED_CREATED_AT)
+                .requiresApproval(true)
+                .build();
+    }
+
     public static CreateCategoryRequestDto createCategoryRequest(String name, String description) {
-        return new CreateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL);
+        return new CreateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL, null);
     }
 
     public static CreateCategoryRequestDto createCategoryRequest(String name, String description,
                                                                   SensitivityLevel defaultSensitivityLevel) {
-        return new CreateCategoryRequestDto(name, description, defaultSensitivityLevel);
+        return new CreateCategoryRequestDto(name, description, defaultSensitivityLevel, null);
+    }
+
+    public static CreateCategoryRequestDto createCategoryRequest(String name, String description,
+                                                                  Boolean requiresApproval) {
+        return new CreateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL, requiresApproval);
     }
 
     public static UpdateCategoryRequestDto updateCategoryRequest(String name, String description) {
-        return new UpdateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL);
+        return new UpdateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL, null);
     }
 
     public static UpdateCategoryRequestDto updateCategoryRequest(String name, String description,
                                                                   SensitivityLevel defaultSensitivityLevel) {
-        return new UpdateCategoryRequestDto(name, description, defaultSensitivityLevel);
+        return new UpdateCategoryRequestDto(name, description, defaultSensitivityLevel, null);
+    }
+
+    public static UpdateCategoryRequestDto updateCategoryRequest(String name, String description,
+                                                                  Boolean requiresApproval) {
+        return new UpdateCategoryRequestDto(name, description, SensitivityLevel.INTERNAL, requiresApproval);
     }
 
     public static Category categoryInactive(Long id, String name) {
@@ -224,6 +284,7 @@ public final class TestFixtures {
                 .fileSizeBytes(524288L)
                 .uploadedBy(uploadedBy)
                 .status(DocumentStatus.ACTIVE)
+                .workflowStatus(DocumentWorkflowStatus.NOT_REQUIRED)
                 .sensitivityLevel(SensitivityLevel.INTERNAL)
                 .createdAt(FIXED_CREATED_AT)
                 .build();
@@ -244,8 +305,48 @@ public final class TestFixtures {
                 .fileSizeBytes(524288L)
                 .uploadedBy(uploadedBy)
                 .status(DocumentStatus.ACTIVE)
+                .workflowStatus(DocumentWorkflowStatus.NOT_REQUIRED)
                 .sensitivityLevel(sensitivityLevel)
                 .createdAt(FIXED_CREATED_AT)
                 .build();
+    }
+
+    public static Document documentDraft(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.DRAFT);
+    }
+
+    public static Document documentInReview(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.IN_REVIEW);
+    }
+
+    public static Document documentApproved(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.APPROVED);
+    }
+
+    public static Document documentArchived(Long id, Category category, User uploadedBy) {
+        return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.ARCHIVED);
+    }
+
+    private static Document documentWithWorkflow(Long id, Category category, User uploadedBy,
+                                                 DocumentWorkflowStatus workflowStatus) {
+        Document document = documentActive(id, category, uploadedBy);
+        document.setWorkflowStatus(workflowStatus);
+        return document;
+    }
+
+    public static DocumentViewer viewerAdmin(Long id) {
+        return new DocumentViewer(id, UserRole.ADMIN, false);
+    }
+
+    public static DocumentViewer viewerEditor(Long id) {
+        return new DocumentViewer(id, UserRole.EDITOR, false);
+    }
+
+    public static DocumentViewer viewerApprover(Long id) {
+        return new DocumentViewer(id, UserRole.EDITOR, true);
+    }
+
+    public static DocumentViewer viewerReader(Long id) {
+        return new DocumentViewer(id, UserRole.READER, false);
     }
 }

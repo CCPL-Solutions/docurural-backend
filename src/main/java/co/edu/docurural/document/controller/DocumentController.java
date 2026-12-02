@@ -6,6 +6,8 @@ import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentFileContentDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.DocumentPageRequestDto;
+import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
@@ -41,7 +43,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -88,14 +89,17 @@ public class DocumentController {
             summary = "Buscar y listar documentos activos",
             description = "DOC-01 / SRC-01 — HU-15, HU-20, HU-21, HU-22. Lista paginada de documentos con "
                     + "status=ACTIVE, con soporte de búsqueda por texto libre (q) y filtros opcionales "
-                    + "combinables con AND. El parámetro uploadedBy solo aplica para ADMIN. "
+                    + "combinables con AND, incluido el estado del flujo (workflowStatus). "
+                    + "Solo se listan los documentos visibles para el usuario (HU-29, HU-42). "
+                    + "El parámetro uploadedBy solo aplica para ADMIN. "
                     + "Accesible para todos los roles autenticados.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Lista de documentos retornada exitosamente",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = DocumentListResponseDto.class))),
             @ApiResponse(responseCode = "400", description = "Parámetros inválidos: q < 2 caracteres, "
-                    + "dateFrom posterior a dateTo, size > 50, o campo/dirección de ordenamiento no soportados",
+                    + "dateFrom posterior a dateTo, size > 50, workflowStatus desconocido, "
+                    + "o campo/dirección de ordenamiento no soportados",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "401", description = "Token ausente o expirado",
@@ -120,6 +124,8 @@ public class DocumentController {
             @RequestParam(value = "dateTo", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
             @Parameter(name = "uploadedBy", description = "ID del usuario que cargó el documento. Solo aplica para ADMIN; ignorado para otros roles.", example = "1")
             @RequestParam(value = "uploadedBy", required = false) Long uploadedBy,
+            @Parameter(name = "workflowStatus", description = "Estado del flujo: NOT_REQUIRED | DRAFT | IN_REVIEW | APPROVED | ARCHIVED", example = "IN_REVIEW")
+            @RequestParam(value = "workflowStatus", required = false) String workflowStatus,
             @Parameter(name = "page", description = "Número de página (default 1)", example = "1")
             @RequestParam(value = "page", required = false) Integer page,
             @Parameter(name = "size", description = "Documentos por página (default 20, máx 50)", example = "20")
@@ -128,20 +134,20 @@ public class DocumentController {
             @RequestParam(value = "sortBy", required = false) String sortBy,
             @Parameter(name = "sortDir", description = "Dirección: asc | desc", example = "desc")
             @RequestParam(value = "sortDir", required = false) String sortDir,
-            Authentication authentication,
             HttpServletRequest httpRequest) {
 
-        boolean isAdmin = isAdmin(authentication);
         AuditContext audit = auditContextResolver.resolve(httpRequest);
 
         log.debug("GET /documents q='{}' categoryId={} responsibleArea='{}' dateFrom={} dateTo={} "
-                        + "uploadedBy={} page={} size={} sortBy={} sortDir={} isAdmin={}",
-                q, categoryId, responsibleArea, dateFrom, dateTo, uploadedBy,
-                page, size, sortBy, sortDir, isAdmin);
+                        + "uploadedBy={} workflowStatus={} page={} size={} sortBy={} sortDir={}",
+                q, categoryId, responsibleArea, dateFrom, dateTo, uploadedBy, workflowStatus,
+                page, size, sortBy, sortDir);
 
-        return ResponseEntity.ok(documentSearchService.search(
-                q, categoryId, responsibleArea, dateFrom, dateTo, uploadedBy,
-                page, size, sortBy, sortDir, isAdmin, audit));
+        DocumentSearchFiltersDto filters = new DocumentSearchFiltersDto(
+                q, categoryId, responsibleArea, dateFrom, dateTo, uploadedBy, workflowStatus);
+        DocumentPageRequestDto paging = new DocumentPageRequestDto(page, size, sortBy, sortDir);
+
+        return ResponseEntity.ok(documentSearchService.search(filters, paging, audit));
     }
 
     /**
@@ -166,10 +172,9 @@ public class DocumentController {
     })
     @PreAuthorize("hasAnyRole('ADMIN', 'EDITOR', 'READER')")
     @GetMapping("/filter-options")
-    public ResponseEntity<FilterOptionsResponseDto> filterOptions(Authentication authentication) {
-        boolean isAdmin = isAdmin(authentication);
-        log.debug("GET /documents/filter-options isAdmin={}", isAdmin);
-        return ResponseEntity.ok(documentSearchService.getFilterOptions(isAdmin));
+    public ResponseEntity<FilterOptionsResponseDto> filterOptions() {
+        log.debug("GET /documents/filter-options");
+        return ResponseEntity.ok(documentSearchService.getFilterOptions());
     }
 
     /**
@@ -375,11 +380,6 @@ public class DocumentController {
                 .header("X-File-Name", FileNameSanitizer.forHttpHeader(content.originalFileName()))
                 .header("X-File-Size", String.valueOf(content.fileSizeBytes()))
                 .body(content.resource());
-    }
-
-    private static boolean isAdmin(Authentication authentication) {
-        return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 
     /**

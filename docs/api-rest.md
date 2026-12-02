@@ -30,22 +30,38 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `PUT`   | `/users/{id}`         | Actualiza los datos de un usuario existente.                              |
 | `PATCH` | `/users/{id}/status`  | Activa o desactiva un usuario.                                               |
 
+> Crear y editar aceptan `canApprove` (permiso para aprobar documentos, ver
+> [seguridad](seguridad.md#permiso-para-aprobar-documentos)). Si se omite al crear queda en `false` y si se omite
+> al editar se conserva. No se puede activar en un `READER` (400), y cambiar el rol de un usuario a `READER` lo
+> retira automáticamente. Todas las respuestas de usuario lo incluyen.
+
 ## Categorías
 
 | Método  | Ruta                       | Acceso                | Descripción                                                                |
 |---------|-----------------------------|-------------------------|---------------------------------------------------------------------------------|
 | `GET`   | `/categories`               | `ADMIN`, `EDITOR`        | Lista todas las categorías con conteo de documentos activos.                        |
 | `GET`   | `/categories/{id}`          | `ADMIN`, `EDITOR`        | Obtiene el detalle de una categoría por ID.                                            |
-| `POST`  | `/categories`                | `ADMIN`                  | Crea una nueva categoría documental.                                                      |
-| `PUT`   | `/categories/{id}`           | `ADMIN`                  | Edita el nombre y descripción de una categoría.                                              |
+| `POST`  | `/categories`                | `ADMIN`                  | Crea una categoría documental: nombre, descripción, sensibilidad por defecto y `requiresApproval`. |
+| `PUT`   | `/categories/{id}`           | `ADMIN`                  | Edita nombre, descripción, sensibilidad por defecto y `requiresApproval` de una categoría activa. |
 | `PATCH` | `/categories/{id}/status`    | `ADMIN`                  | Activa o desactiva una categoría (soft delete).                                                 |
+
+- **Sensibilidad por defecto:** si al editar se sube `defaultSensitivityLevel`, los documentos activos de la
+  categoría con un nivel inferior se reclasifican al nuevo nivel.
+- **`requiresApproval`** (HU-31) indica si los documentos que se carguen desde ese momento deben pasar por el flujo
+  de aprobación.
+  - Valor por defecto y omisión: si se omite al crear queda en `false`, y si se omite al editar se conserva.
+  - Respuestas: el detalle, el listado y las respuestas de guardado siempre lo incluyen, también para `EDITOR`.
+  - `approvalScopeNotice`: la respuesta del `PUT` lo incluye cuando el valor cambió. El aviso indica que el cambio
+    no afecta a los documentos existentes.
+  - `approverWarning`: la respuesta de `POST` y `PUT` lo incluye cuando el indicador pasa a `true` con menos de
+    dos aprobadores activos. Es una advertencia no bloqueante.
 
 ## Documentos
 
 | Método   | Ruta                          | Acceso                       | Descripción                                                                                                                            |
 |----------|---------------------------------|--------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
-| `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN). `size` máx. 50. |
-| `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas y (solo ADMIN) usuarios activos.                                          |
+| `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN), `workflowStatus`. Solo lista los documentos visibles para el usuario (HU-42). `size` máx. 50. |
+| `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas, estados del flujo visibles (`workflowStatuses`) y (solo ADMIN) usuarios activos.                                       |
 | `GET`    | `/documents/{id}`               | `ADMIN`, `EDITOR`, `READER`      | Ficha completa de metadatos de un documento activo, incluyendo `fileHash` SHA-256 cuando esté disponible.                                         |
 | `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`). `EDITOR` solo edita documentos propios.                   |
 | `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Registra la acción `DELETE_DOC`.                                                              |
@@ -56,11 +72,31 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 
 > Los endpoints `/view` y `/download` añaden los headers `X-File-Name` y `X-File-Size` en la respuesta.
 
+- **`workflowStatus`** (HU-33): estado del documento en el flujo de aprobación (`NOT_REQUIRED`, `DRAFT`,
+  `IN_REVIEW`, `APPROVED`, `ARCHIVED`).
+  - Lo fija el backend al cargar: `DRAFT` si la categoría requiere aprobación, `NOT_REQUIRED` si no. El cliente no
+    puede enviarlo.
+  - Respuestas: `POST /documents` (con el mensaje "Documento cargado como borrador" cuando es `DRAFT`), cada
+    resultado exitoso de `POST /documents/batch` (`null` en los fallidos), `GET /documents/{id}` y
+    `PUT /documents/{id}`, y cada fila del listado y la búsqueda (HU-42).
+  - Editar la categoría del documento no lo recalcula.
+- **Visibilidad por estado del flujo** (HU-42): `GET /documents` y el dashboard solo incluyen los documentos que el
+  usuario puede ver. Los `DRAFT` e `IN_REVIEW` solo los ven su autor, los aprobadores activos y los ADMIN; los
+  `RESTRICTED` y `CONFIDENTIAL` solo un ADMIN, en cualquier estado.
+  - Filtro `workflowStatus` (sin distinguir mayúsculas), combinable con los demás y presente en `activeFilters`.
+    Un valor desconocido responde `400` ("El estado del flujo indicado no es válido"); filtrar por un estado que el
+    usuario no puede ver devuelve una lista vacía.
+  - `GET /documents/filter-options` añade `workflowStatuses`: los cinco estados para ADMIN y EDITOR; `NOT_REQUIRED`,
+    `APPROVED` y `ARCHIVED` para READER.
+  - `GET /documents/{id}`, `/view` y `/download` de un documento que el usuario no puede ver por su estado responden
+    `403` ("No tiene permisos para acceder a este documento") y registran `ACCESS_DENIED` con
+    `document_id: X, workflow_status: Y, user_role: Z`.
+
 ## Dashboard
 
 | Método | Ruta                | Acceso                      | Descripción                                                                                        |
 |--------|-----------------------|--------------------------------|---------------------------------------------------------------------------------------------------------|
-| `GET`  | `/dashboard/stats`    | `ADMIN`, `EDITOR`, `READER`      | Totales del repositorio, distribución por categoría y últimos 10 documentos cargados, en una sola llamada. |
+| `GET`  | `/dashboard/stats`    | `ADMIN`, `EDITOR`, `READER`      | Totales, distribución por categoría y últimos 10 documentos cargados, solo sobre los documentos visibles para el usuario (HU-29 + HU-42), en una sola llamada. |
 
 ## Metadata y salud
 

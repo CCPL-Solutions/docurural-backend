@@ -28,8 +28,20 @@ una lista de revocación.
 | Rol      | Descripción                                                       |
 |----------|-----------------------------------------------------------------------|
 | `ADMIN`  | Acceso completo: gestión de usuarios, documentos y categorías.            |
-| `EDITOR` | Puede cargar y editar solo sus propios documentos.                           |
+| `EDITOR` | Puede cargar y editar solo sus propios documentos, y consultar las categorías. |
 | `READER` | Solo puede consultar y descargar documentos.                                    |
+
+## Permiso para aprobar documentos
+
+Además del rol, cada usuario tiene el indicador `canApprove` (HU-32).
+
+- **Quién lo asigna:** el `ADMIN`, al crear o editar el usuario.
+- **Independiente del rol:** ser `ADMIN` no lo otorga, y un `EDITOR` puede tenerlo.
+- **Nunca en `READER`:** el servicio rechaza activarlo en un lector, lo retira al cambiar el rol a `READER`, y
+  un `CHECK` en la base de datos lo impide.
+- **No viaja en el JWT:** `UserService.isActiveApprover(userId)` consulta el estado vigente en cada llamada, así
+  que retirar el permiso surte efecto de inmediato, aunque el usuario tenga una sesión abierta.
+- **Aprobador activo:** un usuario con el permiso, `ACTIVE` y con rol distinto de `READER`.
 
 ## Niveles de confidencialidad
 
@@ -45,6 +57,23 @@ INTERNAL < RESTRICTED < CONFIDENTIAL
 - `EDITOR` no puede asignar niveles `RESTRICTED` ni `CONFIDENTIAL` al cargar o editar un documento.
 - `EDITOR` y `READER` reciben `403 Forbidden` al intentar acceder a un documento `RESTRICTED` o `CONFIDENTIAL`; el
   intento queda registrado en la bitácora como la acción `ACCESS_DENIED`.
+
+## Visibilidad según el estado del flujo (HU-42)
+
+La regla vive en `DocumentViewer` y se aplica con `DocumentSpecifications.visibleTo` en el listado, la búsqueda y el
+dashboard, y con `DocumentAccessValidator` en el acceso directo (ficha, `/view`, `/download`). La sensibilidad se
+evalúa primero (HU-29 prevalece). `DocumentViewerResolver` arma el visor en cada solicitud y consulta `can_approve`
+en la base solo para `EDITOR`.
+
+| Visor                          | INTERNAL oficial | INTERNAL en Borrador o En revisión, propio | INTERNAL en Borrador o En revisión, ajeno | RESTRICTED / CONFIDENTIAL |
+|--------------------------------|:----------------:|:------------------------------------------:|:-----------------------------------------:|:-------------------------:|
+| `ADMIN` (con o sin `canApprove`) | Sí               | Sí                                         | Sí                                        | Sí                        |
+| `EDITOR` aprobador activo      | Sí               | Sí                                         | Sí                                        | No                        |
+| `EDITOR`                       | Sí               | Sí                                         | No                                        | No                        |
+| `READER`                       | Sí               | —                                          | No                                        | No                        |
+
+Oficial = `NOT_REQUIRED`, `APPROVED` o `ARCHIVED`. El detalle del `ACCESS_DENIED` por estado es
+`document_id: X, workflow_status: Y, user_role: Z`.
 
 ## Rutas públicas
 

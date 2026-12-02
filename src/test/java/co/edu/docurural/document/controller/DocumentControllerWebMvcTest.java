@@ -5,6 +5,8 @@ import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentFileContentDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.DocumentPageRequestDto;
+import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
@@ -45,7 +47,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -101,6 +102,7 @@ class DocumentControllerWebMvcTest {
                 "acta.pdf",
                 LocalDateTime.of(2026, 4, 17, 10, 20),
                 "INTERNAL",
+                "NOT_REQUIRED",
                 "Documento cargado exitosamente");
 
         when(documentCommandService.upload(any(), any(), any())).thenReturn(response);
@@ -258,6 +260,7 @@ class DocumentControllerWebMvcTest {
                 LocalDate.of(2026, 3, 15),
                 "Descripción",
                 "INTERNAL",
+                "NOT_REQUIRED",
                 "Documento actualizado exitosamente");
 
         when(documentCommandService.updateMetadata(eq(47L), any(), any())).thenReturn(response);
@@ -370,7 +373,8 @@ class DocumentControllerWebMvcTest {
                 new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
                 LocalDateTime.of(2026, 4, 10, 9, 30),
                 "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7",
-                "INTERNAL");
+                "INTERNAL",
+                "NOT_REQUIRED");
 
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
@@ -565,11 +569,11 @@ class DocumentControllerWebMvcTest {
                 524288L,
                 "Ana Admin",
                 LocalDateTime.of(2026, 4, 10, 9, 30),
-                "INTERNAL");
+                "INTERNAL",
+                "NOT_REQUIRED");
 
         DocumentListResponseDto listResponse = new DocumentListResponseDto(47, 3, 1, 20, null, null, List.of(summary));
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any())).thenReturn(listResponse);
+        when(documentSearchService.search(any(), any(), any())).thenReturn(listResponse);
 
         mockMvc.perform(get("/documents"))
                 .andExpect(status().isOk())
@@ -588,10 +592,9 @@ class DocumentControllerWebMvcTest {
     void list_returns200WithSearchTermAndActiveFilters_whenQAndFiltersProvided() throws Exception {
         when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
         ActiveFiltersResponseDto filters = new ActiveFiltersResponseDto(3L, "Actas", null,
-                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 5, 31), null);
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 5, 31), null, null);
         DocumentListResponseDto listResponse = new DocumentListResponseDto(8, 1, 1, 20, "acta", filters, List.of());
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any())).thenReturn(listResponse);
+        when(documentSearchService.search(any(), any(), any())).thenReturn(listResponse);
 
         mockMvc.perform(get("/documents")
                         .param("q", "acta")
@@ -611,8 +614,7 @@ class DocumentControllerWebMvcTest {
     void list_passesAllParamsToService() throws Exception {
         when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
         DocumentListResponseDto listResponse = new DocumentListResponseDto(0, 0, 2, 10, null, null, List.of());
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any())).thenReturn(listResponse);
+        when(documentSearchService.search(any(), any(), any())).thenReturn(listResponse);
 
         mockMvc.perform(get("/documents")
                         .param("q", "acta")
@@ -621,35 +623,37 @@ class DocumentControllerWebMvcTest {
                         .param("dateFrom", "2026-01-01")
                         .param("dateTo", "2026-05-31")
                         .param("uploadedBy", "1")
+                        .param("workflowStatus", "IN_REVIEW")
                         .param("page", "2")
                         .param("size", "10")
                         .param("sortBy", "title")
                         .param("sortDir", "asc"))
                 .andExpect(status().isOk());
 
-        ArgumentCaptor<String> qCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<Long> categoryIdCaptor = ArgumentCaptor.forClass(Long.class);
-        ArgumentCaptor<Integer> pageCaptor = ArgumentCaptor.forClass(Integer.class);
-        ArgumentCaptor<Integer> sizeCaptor = ArgumentCaptor.forClass(Integer.class);
-        ArgumentCaptor<String> sortByCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<String> sortDirCaptor = ArgumentCaptor.forClass(String.class);
-        verify(documentSearchService).search(
-                qCaptor.capture(), categoryIdCaptor.capture(), any(), any(), any(), any(),
-                pageCaptor.capture(), sizeCaptor.capture(), sortByCaptor.capture(), sortDirCaptor.capture(),
-                eq(false), any());
-        assertThat(qCaptor.getValue()).isEqualTo("acta");
-        assertThat(categoryIdCaptor.getValue()).isEqualTo(3L);
-        assertThat(pageCaptor.getValue()).isEqualTo(2);
-        assertThat(sizeCaptor.getValue()).isEqualTo(10);
-        assertThat(sortByCaptor.getValue()).isEqualTo("title");
-        assertThat(sortDirCaptor.getValue()).isEqualTo("asc");
+        ArgumentCaptor<DocumentSearchFiltersDto> filtersCaptor =
+                ArgumentCaptor.forClass(DocumentSearchFiltersDto.class);
+        ArgumentCaptor<DocumentPageRequestDto> pagingCaptor =
+                ArgumentCaptor.forClass(DocumentPageRequestDto.class);
+        verify(documentSearchService).search(filtersCaptor.capture(), pagingCaptor.capture(), any());
+        DocumentSearchFiltersDto filters = filtersCaptor.getValue();
+        assertThat(filters.q()).isEqualTo("acta");
+        assertThat(filters.categoryId()).isEqualTo(3L);
+        assertThat(filters.responsibleArea()).isEqualTo("Rectoría");
+        assertThat(filters.dateFrom()).isEqualTo(LocalDate.of(2026, 1, 1));
+        assertThat(filters.dateTo()).isEqualTo(LocalDate.of(2026, 5, 31));
+        assertThat(filters.uploadedBy()).isEqualTo(1L);
+        assertThat(filters.workflowStatus()).isEqualTo("IN_REVIEW");
+        DocumentPageRequestDto paging = pagingCaptor.getValue();
+        assertThat(paging.page()).isEqualTo(2);
+        assertThat(paging.size()).isEqualTo(10);
+        assertThat(paging.sortBy()).isEqualTo("title");
+        assertThat(paging.sortDir()).isEqualTo("asc");
     }
 
     @Test
     void list_returns400_whenServiceThrowsInvalidArgumentForQ() throws Exception {
         when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any()))
+        when(documentSearchService.search(any(), any(), any()))
                 .thenThrow(new BusinessRuleException(
                         BusinessErrorCode.INVALID_ARGUMENT,
                         "Ingrese al menos 2 caracteres para buscar"));
@@ -662,8 +666,7 @@ class DocumentControllerWebMvcTest {
     @Test
     void list_returns400_whenServiceThrowsInvalidArgumentForDateRange() throws Exception {
         when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any()))
+        when(documentSearchService.search(any(), any(), any()))
                 .thenThrow(new BusinessRuleException(
                         BusinessErrorCode.INVALID_ARGUMENT,
                         "La fecha de inicio no puede ser posterior a la fecha de fin"));
@@ -679,8 +682,7 @@ class DocumentControllerWebMvcTest {
     @Test
     void list_returns400_whenServiceThrowsInvalidArgumentForSort() throws Exception {
         when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
-        when(documentSearchService.search(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyBoolean(), any()))
+        when(documentSearchService.search(any(), any(), any()))
                 .thenThrow(new BusinessRuleException(
                         BusinessErrorCode.INVALID_ARGUMENT,
                         "El campo de ordenamiento ''fileSize'' no es soportado. Use createdAt, title o documentDate"));
@@ -700,8 +702,9 @@ class DocumentControllerWebMvcTest {
         FilterOptionsResponseDto response = new FilterOptionsResponseDto(
                 List.of(new FilterOptionsResponseDto.CategoryOption(1L, "Actas"),
                         new FilterOptionsResponseDto.CategoryOption(2L, "Circulares")),
-                List.of(new FilterOptionsResponseDto.UserOption(10L, "Ana Admin")));
-        when(documentSearchService.getFilterOptions(false)).thenReturn(response);
+                List.of(new FilterOptionsResponseDto.UserOption(10L, "Ana Admin")),
+                List.of("NOT_REQUIRED", "DRAFT", "IN_REVIEW", "APPROVED", "ARCHIVED"));
+        when(documentSearchService.getFilterOptions()).thenReturn(response);
 
         mockMvc.perform(get("/documents/filter-options"))
                 .andExpect(status().isOk())
@@ -716,12 +719,167 @@ class DocumentControllerWebMvcTest {
     void filterOptions_returns200WithCategoriesAndNullUsers_whenEditor() throws Exception {
         FilterOptionsResponseDto response = new FilterOptionsResponseDto(
                 List.of(new FilterOptionsResponseDto.CategoryOption(1L, "Actas")),
-                null);
-        when(documentSearchService.getFilterOptions(false)).thenReturn(response);
+                null,
+                List.of("NOT_REQUIRED", "APPROVED", "ARCHIVED"));
+        when(documentSearchService.getFilterOptions()).thenReturn(response);
 
         mockMvc.perform(get("/documents/filter-options"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.categories").isArray())
                 .andExpect(jsonPath("$.users").doesNotExist());
+    }
+
+    @Test
+    void filterOptions_returnsWorkflowStatuses_whenServiceReturnsThem() throws Exception {
+        FilterOptionsResponseDto response = new FilterOptionsResponseDto(
+                List.of(), null, List.of("NOT_REQUIRED", "APPROVED", "ARCHIVED"));
+        when(documentSearchService.getFilterOptions()).thenReturn(response);
+
+        mockMvc.perform(get("/documents/filter-options"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatuses.length()").value(3))
+                .andExpect(jsonPath("$.workflowStatuses[0]").value("NOT_REQUIRED"))
+                .andExpect(jsonPath("$.workflowStatuses[2]").value("ARCHIVED"));
+    }
+
+    @Test
+    void list_returns400_whenServiceRejectsWorkflowStatus() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentSearchService.search(any(), any(), any()))
+                .thenThrow(new BusinessRuleException(
+                        BusinessErrorCode.INVALID_ARGUMENT, "El estado del flujo indicado no es válido"));
+
+        mockMvc.perform(get("/documents").param("workflowStatus", "FOO"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("El estado del flujo indicado no es válido"));
+    }
+
+    @Test
+    void list_includesWorkflowStatusInEachRow_whenServiceReturnsIt() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        DocumentSummaryResponseDto summary = new DocumentSummaryResponseDto(
+                48L, "Acta en revisión", "Actas", "Rectoría", LocalDate.of(2026, 3, 15),
+                DocumentFormat.PDF, 524288L, "Ana Admin", LocalDateTime.of(2026, 4, 10, 9, 30),
+                "INTERNAL", "IN_REVIEW");
+        ActiveFiltersResponseDto activeFilters = new ActiveFiltersResponseDto(
+                null, null, null, null, null, null, "IN_REVIEW");
+        when(documentSearchService.search(any(), any(), any())).thenReturn(
+                new DocumentListResponseDto(1, 1, 1, 20, null, activeFilters, List.of(summary)));
+
+        mockMvc.perform(get("/documents").param("workflowStatus", "IN_REVIEW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documents[0].workflowStatus").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.activeFilters.workflowStatus").value("IN_REVIEW"));
+    }
+
+    // ------------------------------------------------------------------
+    // HU-33 - estado del flujo de aprobación en las respuestas
+    // ------------------------------------------------------------------
+
+    @Test
+    void upload_returns201WithDraftStatus_whenServiceReturnsDraft() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.upload(any(), any(), any())).thenReturn(draftUploadResponse());
+
+        mockMvc.perform(multipart("/documents")
+                        .file(new MockMultipartFile("file", "acta.pdf", "application/pdf", new byte[100]))
+                        .param("title", "Acta Consejo Directivo Marzo 2026")
+                        .param("categoryId", "1")
+                        .param("responsibleArea", "Rectoría")
+                        .param("documentDate", "2026-03-15")
+                        .param("sensitivityLevel", "INTERNAL"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.workflowStatus").value("DRAFT"))
+                .andExpect(jsonPath("$.message").value("Documento cargado como borrador"));
+    }
+
+    @Test
+    void upload_ignoresWorkflowStatusParam_whenClientSendsIt() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.upload(any(), any(), any())).thenReturn(draftUploadResponse());
+
+        mockMvc.perform(multipart("/documents")
+                        .file(new MockMultipartFile("file", "acta.pdf", "application/pdf", new byte[100]))
+                        .param("title", "Acta Consejo Directivo Marzo 2026")
+                        .param("categoryId", "1")
+                        .param("responsibleArea", "Rectoría")
+                        .param("documentDate", "2026-03-15")
+                        .param("sensitivityLevel", "INTERNAL")
+                        .param("workflowStatus", "APPROVED"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.workflowStatus").value("DRAFT"));
+
+        verify(documentCommandService).upload(any(), any(), eq(EDITOR_AUDIT));
+    }
+
+    @Test
+    void getById_returnsWorkflowStatus_whenDocumentIsDraft() throws Exception {
+        DocumentDetailResponseDto response = new DocumentDetailResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Acta de reunión",
+                new DocumentDetailResponseDto.CategoryRef(1L, "Actas"),
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
+                LocalDateTime.of(2026, 4, 10, 9, 30),
+                null,
+                "INTERNAL",
+                "DRAFT");
+        when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
+
+        mockMvc.perform(get("/documents/48"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("DRAFT"));
+    }
+
+    @Test
+    void updateMetadata_returnsWorkflowStatus_whenUpdated() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        UpdateDocumentMetadataResponseDto response = new UpdateDocumentMetadataResponseDto(
+                47L,
+                "Acta Consejo Directivo Marzo 2026 - Revisado",
+                "Informes",
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "Descripción",
+                "INTERNAL",
+                "DRAFT",
+                "Documento actualizado exitosamente");
+        when(documentCommandService.updateMetadata(eq(47L), any(), any())).thenReturn(response);
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "title": "Acta Consejo Directivo Marzo 2026 - Revisado",
+                                  "categoryId": 2,
+                                  "responsibleArea": "Rectoría",
+                                  "documentDate": "2026-03-15",
+                                  "description": "Descripción",
+                                  "sensitivityLevel": "INTERNAL"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("DRAFT"));
+    }
+
+    private static UploadDocumentResponseDto draftUploadResponse() {
+        return new UploadDocumentResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Actas",
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                LocalDateTime.of(2026, 4, 17, 10, 20),
+                "INTERNAL",
+                "DRAFT",
+                "Documento cargado como borrador");
     }
 }

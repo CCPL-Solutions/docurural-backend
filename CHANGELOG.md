@@ -11,7 +11,80 @@ La fecha de cada versión corresponde a su **paso a producción**.
 
 ## [Unreleased]
 
-## [1.0.0] - AAAA-MM-DD
+## [1.1.0] - 2026-11-30
+
+### Added
+
+- Inicializado **Spec Kit** como flujo de trabajo de desarrollo: plantillas de especificación,
+  plan, tareas y checklist, scripts de apoyo y los comandos de ciclo de vida de una funcionalidad
+  (`/speckit-specify`, `/speckit-plan`, `/speckit-tasks`, `/speckit-implement`, entre otros).
+- Añadida la **constitución del proyecto** (`.specify/memory/constitution.md` v1.0.0): nueve
+  principios verificables sobre arquitectura modular por feature, inversión de dependencias,
+  simplicidad, contrato de pruebas por capa, umbrales de cobertura, migraciones inmutables,
+  borrado lógico, manejo tipificado de errores y auditoría, y seguridad por defecto.
+- Añadido `CLAUDE.md` con las convenciones de detalle del proyecto: naming de clases, métodos,
+  base de datos y claves i18n, niveles de log, patrón MapStruct, reparto CQRS del módulo
+  `document` y plantillas de prueba.
+
+- Añadido el **permiso para aprobar documentos** (HU-32): indicador `canApprove` en los usuarios,
+  independiente del rol, que el administrador asigna al crear o editar y que se devuelve en las
+  respuestas de creación, edición, detalle y listado. Los lectores no pueden tenerlo (se rechaza
+  con 400 y se retira automáticamente al cambiar el rol a lector), los cambios se registran en la
+  bitácora como `can_approve: a → b`, y `UserService.isActiveApprover` consulta el estado vigente
+  en cada llamada. Incluye la migración `V3__add_can_approve_to_users.sql`.
+- Añadida la opción **Requiere aprobación** en las categorías documentales (HU-31): indicador
+  `requiresApproval` que el administrador configura al crear o editar (omitido al editar conserva
+  el valor) y que se devuelve en creación, edición, detalle y listado, también para editores. Al
+  cambiarlo, la respuesta avisa que solo afecta a los documentos que se carguen desde ahora y, si
+  se activa con menos de dos aprobadores activos, incluye una advertencia no bloqueante. Los
+  cambios se registran en la bitácora (`requires_approval: a → b`; el valor inicial al crear), y
+  `CategoryQueryService.requiresApproval` expone el valor vigente para la carga de documentos.
+  Incluye la migración `V4__add_requires_approval_to_categories.sql`.
+- Añadido el **estado del flujo de aprobación** en la carga de documentos (HU-33): los documentos
+  cargados en categorías que requieren aprobación quedan en Borrador (`DRAFT`) con el mensaje
+  "Documento cargado como borrador", y los demás Sin flujo (`NOT_REQUIRED`), tanto en la carga
+  individual como en la múltiple. El estado lo fija el backend a partir de la categoría vigente en
+  cada carga, se expone como `workflowStatus` en las respuestas de carga (también por archivo del
+  lote), detalle y edición, no se recalcula al editar la categoría y se registra en la bitácora
+  (`workflow_status: X` en `UPLOAD`). Los documentos activos existentes pasan a Aprobado
+  (`APPROVED`) sin aprobador registrado. Incluye la migración
+  `V5__add_workflow_status_to_documents.sql`. **Condición de despliegue:** no pasar a producción
+  antes de HU-42, que oculta los borradores a quien no es autor, aprobador ni administrador.
+- Añadida la **visibilidad de documentos según el estado del flujo** (HU-42): los documentos en
+  Borrador y En revisión solo los ven su autor, los usuarios activos con permiso de aprobar y los
+  administradores; los demás ven únicamente documentos Sin flujo, Aprobados y Archivados. La
+  sensibilidad de HU-29 prevalece en cualquier estado (los RESTRICTED y CONFIDENTIAL solo los ve un
+  administrador). El filtro se aplica en el listado, la búsqueda, el dashboard y el acceso directo
+  por ID (ficha, visualización y descarga), que responde 403 y registra `ACCESS_DENIED` con
+  `workflow_status`. El listado y la búsqueda incluyen `workflowStatus` en cada fila y aceptan el
+  filtro `workflowStatus` (un valor desconocido responde 400); las opciones del panel de filtros
+  añaden `workflowStatuses` según lo que cada usuario puede ver. El permiso de aprobar se consulta
+  en cada solicitud, por lo que retirarlo surte efecto de inmediato. Con esto la rama de la v2.0
+  cumple la condición de despliegue de HU-33.
+
+### Changed
+
+- El **dashboard** cuenta solo los documentos visibles para el usuario: para editores y lectores
+  los totales, la distribución por categoría y los últimos 10 documentos dejan de incluir los
+  documentos RESTRICTED y CONFIDENTIAL. Para el administrador no cambia.
+- `DocumentSearchService.search` y `getFilterOptions` reciben objetos de criterios y resuelven el
+  usuario internamente, en lugar de un indicador de administrador (cambio interno, sin efecto en la API).
+
+### Fixed
+
+- Los documentos que existían antes del flujo de aprobación vuelven a estado Sin flujo
+  (`NOT_REQUIRED`) en lugar de Aprobado, como establece la decisión D-08 (v1.1) y para que no queden
+  bloqueados por HU-40. Migración correctiva `V6__reset_migrated_documents_to_not_required.sql`.
+  **Condición de despliegue:** aplicarla antes de HU-37 (aprobación), porque revierte todo `APPROVED`.
+- Acotada la longitud de `confirmPassword` en la edición de usuario: ahora se rechaza con 400 una
+  confirmación de más de 128 caracteres.
+
+### Removed
+
+- Eliminados los documentos de reglas heredados (`.claude/rules/`, `docs/legacy-rules/`), cuyo
+  contenido quedó repartido entre la constitución y `CLAUDE.md`.
+
+## [1.0.0] - 2026-08-13
 
 Primera versión productiva del sistema de gestión documental de la IERD Mina y Ticha. Cubre el
 ciclo completo del archivo digital: los administrativos cargan y clasifican documentos
