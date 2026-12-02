@@ -11,6 +11,8 @@ La fecha de cada versión corresponde a su **paso a producción**.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-30
+
 ### Added
 
 - Inicializado **Spec Kit** como flujo de trabajo de desarrollo: plantillas de especificación,
