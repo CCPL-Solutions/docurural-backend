@@ -69,6 +69,7 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `GET`    | `/documents/{id}/download`      | `ADMIN`, `EDITOR`, `READER`      | Descarga el archivo con `Content-Disposition: attachment` y nombre original. Registra la acción `DOWNLOAD`.                                                |
 | `POST`   | `/documents`                     | `ADMIN`, `EDITOR`                | Carga un documento (`multipart/form-data`, part `file`) con sus metadatos. Máximo 10 MB.                                                                     |
 | `POST`   | `/documents/batch`               | `ADMIN`, `EDITOR`                | Carga hasta 5 documentos simultáneamente (part `files`) con metadatos comunes. Devuelve un resultado por archivo.                                              |
+| `POST`   | `/documents/{id}/submit`         | `ADMIN`, `EDITOR` (autor)        | Envía a revisión un documento en `DRAFT` (HU-35). Cuerpo JSON opcional `{ "note": "..." }` (máx. 500). Registra el evento `SUBMITTED` y la acción `SUBMIT_DOC`. |
 
 > Los endpoints `/view` y `/download` añaden los headers `X-File-Name` y `X-File-Size` en la respuesta.
 
@@ -91,6 +92,18 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
   - `GET /documents/{id}`, `/view` y `/download` de un documento que el usuario no puede ver por su estado responden
     `403` ("No tiene permisos para acceder a este documento") y registran `ACCESS_DENIED` con
     `document_id: X, workflow_status: Y, user_role: Z`.
+- **Envío a revisión** (HU-35): `POST /documents/{id}/submit` pasa el documento de `DRAFT` a `IN_REVIEW` y abre el
+  ciclo siguiente (el primer envío abre el ciclo 1). Solo lo envía su autor o un ADMIN; el permiso de aprobar no
+  autoriza a enviar documentos ajenos. El cuerpo puede omitirse; una nota vacía se guarda como ausente.
+  - `200`: `{ "id", "workflowStatus": "IN_REVIEW", "cycleNumber", "submittedAt", "message": "Documento enviado a revisión" }`.
+  - `400`: la nota supera 500 caracteres.
+  - `403`: READER; documento no visible para el usuario (registra `ACCESS_DENIED`); EDITOR que no es el autor
+    ("No tiene permisos para enviar este documento").
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `DRAFT`, incluido el envío concurrente que llega segundo ("El documento ya no
+    está en borrador. Actualice la pantalla").
+  - `GET /documents/{id}` añade `submittedAt`: la fecha del envío del ciclo en curso si el documento está
+    `IN_REVIEW`; `null` en cualquier otro estado.
 
 ## Dashboard
 

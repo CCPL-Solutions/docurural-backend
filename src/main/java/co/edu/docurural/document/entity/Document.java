@@ -8,6 +8,7 @@ import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
+import co.edu.docurural.shared.exception.ConflictException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -108,6 +109,21 @@ public class Document {
         if (this.status != DocumentStatus.ACTIVE) {
             throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN, errorMessage);
         }
+    }
+
+    /**
+     * DRAFT → IN_REVIEW; cada envío abre el ciclo siguiente (el primero, el 1). Autoría y acceso los
+     * valida el servicio.
+     *
+     * @param notDraftMessage mensaje ya resuelto para el conflicto si el documento no está en DRAFT
+     * @throws ConflictException si el documento no está en DRAFT
+     */
+    public void submitForReview(String notDraftMessage) {
+        if (this.workflowStatus != DocumentWorkflowStatus.DRAFT) {
+            throw new ConflictException(notDraftMessage);
+        }
+        this.workflowStatus = DocumentWorkflowStatus.IN_REVIEW;
+        this.cycleNumber += 1;
     }
 
     /** Marca el documento como eliminado lógicamente. */

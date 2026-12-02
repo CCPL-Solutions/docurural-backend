@@ -7,6 +7,7 @@ import co.edu.docurural.document.service.DocumentCommandService;
 import co.edu.docurural.document.service.DocumentContentService;
 import co.edu.docurural.document.service.DocumentQueryService;
 import co.edu.docurural.document.service.DocumentSearchService;
+import co.edu.docurural.document.service.DocumentWorkflowService;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.audit.AuditContextResolver;
 import co.edu.docurural.shared.config.SecurityConfig;
@@ -61,6 +62,8 @@ class DocumentBatchControllerWebMvcTest {
     DocumentContentService documentContentService;
     @MockitoBean
     DocumentBatchService documentBatchService;
+    @MockitoBean
+    DocumentWorkflowService documentWorkflowService;
     @MockitoBean
     AuditContextResolver auditContextResolver;
 

@@ -205,10 +205,12 @@ Estas restricciones describen el stack comprometido. Cambiarlas requiere enmiend
 - **Mapeo:** MapStruct con `componentModel = "spring"`. Los mappers MUST declararse como **clases
   abstractas**, no interfaces, para poder incluir `@BeforeMapping` de validación null-safety y
   métodos concretos de agregación.
-- **Módulo `document` — CQRS:** la escritura y la lectura están separadas en cinco interfaces
+- **Módulo `document` — CQRS:** la escritura y la lectura están separadas en seis interfaces
   (`DocumentCommandService`, `DocumentQueryService`, `DocumentSearchService`,
-  `DocumentContentService`, `DocumentBatchService`). Una funcionalidad nueva de documentos MUST
-  ubicarse en la que corresponda a su responsabilidad, no en la más cercana.
+  `DocumentContentService`, `DocumentBatchService`, `DocumentWorkflowService`). Las transiciones
+  del flujo de aprobación (envío, aprobación, devolución, archivo) viven en
+  `DocumentWorkflowService`. Una funcionalidad nueva de documentos MUST ubicarse en la que
+  corresponda a su responsabilidad, no en la más cercana.
 - **Almacenamiento de archivos:** tras la interfaz `FileStorageService`, con implementación local
   para desarrollo y S3 para entornos desplegados. El código de negocio MUST depender solo de la
   interfaz; ninguna clase fuera de `document/storage` debe saber cuál está activa.
@@ -326,4 +328,4 @@ que lo introduce:
 de mapper y de test, y comandos habituales. Es complementario a esta constitución y subordinado a
 ella.
 
-**Version**: 1.0.1 | **Ratified**: 2026-09-19 | **Last Amended**: 2026-09-20
+**Version**: 1.1.0 | **Ratified**: 2026-09-19 | **Last Amended**: 2026-11-29

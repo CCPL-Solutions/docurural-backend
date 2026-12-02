@@ -5,14 +5,17 @@ import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
+import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
 import org.mapstruct.BeforeMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.springframework.data.domain.Page;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -33,17 +36,20 @@ public abstract class DocumentMapper {
             expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
     public abstract UploadDocumentResponseDto toUploadResponse(Document document, String message);
 
-    @Mapping(source = "category.id", target = "category.id")
-    @Mapping(source = "category.name", target = "category.name")
-    @Mapping(source = "uploadedBy.id", target = "uploadedBy.id")
-    @Mapping(source = "uploadedBy.fullName", target = "uploadedBy.fullName")
+    @Mapping(source = "document.category.id", target = "category.id")
+    @Mapping(source = "document.category.name", target = "category.name")
+    @Mapping(source = "document.uploadedBy.id", target = "uploadedBy.id")
+    @Mapping(source = "document.uploadedBy.fullName", target = "uploadedBy.fullName")
+    @Mapping(source = "document.id", target = "id")
+    @Mapping(source = "document.createdAt", target = "createdAt")
     @Mapping(target = "fileFormat",
             expression = "java(document.getFileFormat() != null ? document.getFileFormat().name() : null)")
     @Mapping(target = "sensitivityLevel",
             expression = "java(document.getSensitivityLevel() != null ? document.getSensitivityLevel().name() : null)")
     @Mapping(target = "workflowStatus",
             expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
-    public abstract DocumentDetailResponseDto toDetailResponse(Document document);
+    @Mapping(target = "submittedAt", source = "submittedAt")
+    public abstract DocumentDetailResponseDto toDetailResponse(Document document, LocalDateTime submittedAt);
 
     @Mapping(source = "document.category.name", target = "category")
     @Mapping(target = "sensitivityLevel",
@@ -53,6 +59,15 @@ public abstract class DocumentMapper {
     public abstract UpdateDocumentMetadataResponseDto toUpdateMetadataResponse(Document document, String message);
 
     public abstract DeleteDocumentResponseDto toDeleteResponse(Document document, String message);
+
+    @Mapping(target = "id", source = "document.id")
+    @Mapping(target = "workflowStatus",
+            expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
+    @Mapping(target = "cycleNumber", source = "document.cycleNumber")
+    @Mapping(target = "submittedAt", source = "event.createdAt")
+    @Mapping(target = "message", source = "message")
+    public abstract SubmitDocumentResponseDto toSubmitResponse(Document document, DocumentApprovalEvent event,
+                                                               String message);
 
     public DocumentListResponseDto toListResponse(Page<Document> page, int requestedPage, int requestedSize) {
         return toListResponse(page, requestedPage, requestedSize, null, null);

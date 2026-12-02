@@ -75,6 +75,19 @@ en la base solo para `EDITOR`.
 Oficial = `NOT_REQUIRED`, `APPROVED` o `ARCHIVED`. El detalle del `ACCESS_DENIED` por estado es
 `document_id: X, workflow_status: Y, user_role: Z`.
 
+## Envío a revisión (HU-35)
+
+`POST /documents/{id}/submit` aplica tres controles, en este orden:
+
+1. **Rol:** `@PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")`; un `READER` recibe `403`.
+2. **Acceso:** la misma regla de visibilidad de HU-29 y HU-42 (`DocumentAccessValidator`). Un documento que el
+   usuario no puede ver responde `403` y registra `ACCESS_DENIED`; por eso un `EDITOR` autor de un documento
+   `RESTRICTED` no puede enviarlo (solo un `ADMIN`).
+3. **Autoría:** solo el autor del documento o un `ADMIN`. El permiso `canApprove` **no** autoriza a enviar
+   documentos ajenos.
+
+La nota para el revisor no se escribe en los logs de la aplicación.
+
 ## Rutas públicas
 
 Las siguientes rutas no requieren autenticación (evaluadas sin el context-path `/api`):

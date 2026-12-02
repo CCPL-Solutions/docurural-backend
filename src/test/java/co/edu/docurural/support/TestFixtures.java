@@ -6,9 +6,12 @@ import co.edu.docurural.category.dto.UpdateCategoryRequestDto;
 import co.edu.docurural.category.dto.UpdateCategoryStatusRequestDto;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.category.enums.CategoryStatus;
+import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
@@ -332,6 +335,27 @@ public final class TestFixtures {
         Document document = documentActive(id, category, uploadedBy);
         document.setWorkflowStatus(workflowStatus);
         return document;
+    }
+
+    public static Document documentDraftInCycle(Long id, Category category, User uploadedBy, int cycleNumber) {
+        Document document = documentDraft(id, category, uploadedBy);
+        document.setCycleNumber(cycleNumber);
+        return document;
+    }
+
+    public static SubmitDocumentRequestDto submitDocumentRequest(String note) {
+        return new SubmitDocumentRequestDto(note);
+    }
+
+    public static DocumentApprovalEvent approvalEventSubmitted(Long id, Long documentId, int cycleNumber, Long userId) {
+        return DocumentApprovalEvent.builder()
+                .id(id)
+                .documentId(documentId)
+                .cycleNumber(cycleNumber)
+                .eventType(DocumentApprovalEventType.SUBMITTED)
+                .userId(userId)
+                .createdAt(FIXED_CREATED_AT)
+                .build();
     }
 
     public static DocumentViewer viewerAdmin(Long id) {
