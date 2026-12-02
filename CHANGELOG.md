@@ -11,6 +11,21 @@ La fecha de cada versión corresponde a su **paso a producción**.
 
 ## [Unreleased]
 
+## [1.2.0] - YYYY-MM-DD
+
+### Added
+
+- Añadido el **envío de documentos a revisión** (HU-35): `POST /documents/{id}/submit` pasa un
+  borrador a En revisión (solo el autor o un ADMIN, nota opcional ≤ 500 caracteres), abre un ciclo
+  de revisión numerado, registra el evento `SUBMITTED` en la nueva tabla `document_approval_events`
+  (migración `V7__create_document_approval_events.sql`) y la acción `SUBMIT_DOC` en la bitácora;
+  responde 409 si el documento ya no está en borrador. La ficha del documento añade `submittedAt`.
+
+### Changed
+
+- Enmendada la constitución a 1.1.0: `DocumentWorkflowService` se suma al reparto CQRS del módulo
+  `document`.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added
@@ -61,16 +76,8 @@ La fecha de cada versión corresponde a su **paso a producción**.
   añaden `workflowStatuses` según lo que cada usuario puede ver. El permiso de aprobar se consulta
   en cada solicitud, por lo que retirarlo surte efecto de inmediato. Con esto la rama de la v2.0
   cumple la condición de despliegue de HU-33.
-- Añadido el **envío de documentos a revisión** (HU-35): `POST /documents/{id}/submit` pasa un
-  borrador a En revisión (solo el autor o un ADMIN, nota opcional ≤ 500 caracteres), abre un ciclo
-  de revisión numerado, registra el evento `SUBMITTED` en la nueva tabla `document_approval_events`
-  (migración `V7__create_document_approval_events.sql`) y la acción `SUBMIT_DOC` en la bitácora;
-  responde 409 si el documento ya no está en borrador. La ficha del documento añade `submittedAt`.
 
 ### Changed
-
-- Enmendada la constitución a 1.1.0: `DocumentWorkflowService` se suma al reparto CQRS del módulo
-  `document`.
 
 - El **dashboard** cuenta solo los documentos visibles para el usuario: para editores y lectores
   los totales, la distribución por categoría y los últimos 10 documentos dejan de incluir los
