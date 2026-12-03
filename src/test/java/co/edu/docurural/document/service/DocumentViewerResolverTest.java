@@ -53,14 +53,26 @@ class DocumentViewerResolverTest {
     }
 
     @Test
-    void current_doesNotQueryUserService_whenAdmin() {
+    void current_queriesApproverPermission_whenAdmin() {
         authenticateAs(UserRole.ADMIN);
+        when(userService.isActiveApprover(USER_ID)).thenReturn(true);
+
+        DocumentViewer viewer = resolver.current();
+
+        assertThat(viewer.isAdmin()).isTrue();
+        assertThat(viewer.activeApprover()).isTrue();
+        verify(userService).isActiveApprover(USER_ID);
+    }
+
+    @Test
+    void current_returnsAdminWithoutApproval_whenAdminLacksPermission() {
+        authenticateAs(UserRole.ADMIN);
+        when(userService.isActiveApprover(USER_ID)).thenReturn(false);
 
         DocumentViewer viewer = resolver.current();
 
         assertThat(viewer.isAdmin()).isTrue();
         assertThat(viewer.activeApprover()).isFalse();
-        verify(userService, never()).isActiveApprover(USER_ID);
     }
 
     @Test

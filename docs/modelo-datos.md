@@ -88,6 +88,11 @@ El envío a revisión (HU-35) pasa `documents.workflow_status` de `DRAFT` a `IN_
 `documents.cycle_number` (el primer envío abre el ciclo 1) e inserta un evento `SUBMITTED` con la nota opcional.
 La acción `SUBMIT_DOC` de `activity_log` lleva el detalle `cycle_number: N`.
 
+La aprobación (HU-37) pasa `documents.workflow_status` de `IN_REVIEW` a `APPROVED` sin cambiar `cycle_number` e
+inserta un evento `APPROVED` (el visto bueno) con el comentario opcional y, en `file_hash_at_event`, la huella
+`documents.file_hash` vigente (`NULL` si el documento no la tiene). La acción `APPROVE_DOC` de `activity_log` lleva
+el detalle `cycle_number: N; file_hash: <hash|none>`.
+
 ## Enums de dominio
 
 | Enum                | Valores                                                                                                                                                |
@@ -100,7 +105,7 @@ La acción `SUBMIT_DOC` de `activity_log` lleva el detalle `cycle_number: N`.
 | `DocumentFormat`         | `PDF`, `DOCX`, `XLSX`, `JPG`, `PNG`                                                                                                                             |
 | `CategoryStatus`          | `ACTIVE`, `INACTIVE`                                                                                                                                               |
 | `SensitivityLevel`         | `INTERNAL`, `RESTRICTED`, `CONFIDENTIAL` (jerárquico)                                                                                                                 |
-| `ActivityAction`            | `LOGIN`, `LOGOUT`, `UPLOAD`, `DOWNLOAD`, `VIEW`, `EDIT_DOC`, `DELETE_DOC`, `CREATE_USER`, `EDIT_USER`, `ACTIVATE_USER`, `DEACTIVATE_USER`, `CREATE_CATEGORY`, `EDIT_CATEGORY`, `ACTIVATE_CATEGORY`, `DEACTIVATE_CATEGORY`, `SEARCH`, `ACCESS_DENIED`, `SUBMIT_DOC` |
+| `ActivityAction`            | `LOGIN`, `LOGOUT`, `UPLOAD`, `DOWNLOAD`, `VIEW`, `EDIT_DOC`, `DELETE_DOC`, `CREATE_USER`, `EDIT_USER`, `ACTIVATE_USER`, `DEACTIVATE_USER`, `CREATE_CATEGORY`, `EDIT_CATEGORY`, `ACTIVATE_CATEGORY`, `DEACTIVATE_CATEGORY`, `SEARCH`, `ACCESS_DENIED`, `SUBMIT_DOC`, `APPROVE_DOC` |
 | `BusinessErrorCode`          | `INVALID_ARGUMENT` (400), `FORBIDDEN` (403), `PAYLOAD_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415)                                                                  |
 
 ## Categorías predefinidas

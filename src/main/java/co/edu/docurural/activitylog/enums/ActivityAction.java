@@ -21,5 +21,6 @@ public enum ActivityAction {
     DEACTIVATE_CATEGORY,
     SEARCH,
     ACCESS_DENIED,
-    SUBMIT_DOC
+    SUBMIT_DOC,
+    APPROVE_DOC
 }

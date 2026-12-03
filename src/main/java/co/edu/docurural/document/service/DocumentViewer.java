@@ -14,7 +14,7 @@ import java.util.Objects;
  *
  * @param userId         usuario que consulta
  * @param role           rol del usuario
- * @param activeApprover {@code true} si es un usuario activo con permiso de aprobar (HU-32)
+ * @param activeApprover {@code true} si es un usuario activo con permiso de aprobar (HU-32), sea ADMIN o EDITOR
  */
 public record DocumentViewer(Long userId, UserRole role, boolean activeApprover) {
 
