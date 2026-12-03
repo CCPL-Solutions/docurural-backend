@@ -34,7 +34,7 @@ de la base en cada solicitud) y prohíbe la autoaprobación. Por último ejecuta
 
 **Constraints**: JaCoCo ≥80% líneas / ≥65% ramas; migraciones V1–V7 inmutables; `GlobalExceptionHandler` y `BusinessErrorCode` intactos; HU-29 prevalece; no añadir bloqueos de edición por estado (HU-40); no desplegar a producción antes de HU-38 y HU-40
 
-**Scale/Scope**: ~10.000 documentos; 2 clases nuevas de producción (2 DTO), ~7 modificadas, 6 claves i18n, 0 migraciones
+**Scale/Scope**: ~10.000 documentos; 3 clases nuevas de producción (3 DTO), ~7 modificadas, 6 claves i18n, 0 migraciones
 
 No queda ningún `NEEDS CLARIFICATION` pendiente (ver [research.md](research.md)).
 
@@ -83,6 +83,7 @@ src/main/
 │       ├── entity/Document.java                              # + approve(String alreadyProcessedMessage)
 │       ├── dto/ApproveDocumentRequestDto.java                # NUEVO
 │       ├── dto/ApproveDocumentResponseDto.java               # NUEVO
+│       ├── dto/ApproveResponseTextsDto.java                  # NUEVO (textos resueltos para el mapper; máx. 3 parámetros)
 │       ├── mapper/DocumentMapper.java                        # + toApproveResponse(document, event, ...)
 │       ├── controller/DocumentController.java                # + POST /{id}/approve
 │       └── service/
