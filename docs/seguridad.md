@@ -103,6 +103,13 @@ La nota para el revisor no se escribe en los logs de la aplicación.
 El permiso se evalúa antes que el estado para no revelar el estado del documento a quien no podría aprobarlo. El
 comentario del aprobador no se escribe en los logs de la aplicación.
 
+## Devolución con observaciones (HU-38)
+
+`POST /documents/{id}/return` aplica exactamente los mismos controles que la aprobación, en el mismo orden y con los
+mismos mensajes (`assertCanResolveReview`): rol, acceso, permiso vigente leído de la base y separación de funciones.
+Las observaciones se validan antes, en el controlador. No se escriben en los logs de la aplicación ni en el `detail`
+de la bitácora: solo quedan en `document_approval_events`.
+
 ## Rutas públicas
 
 Las siguientes rutas no requieren autenticación (evaluadas sin el context-path `/api`):

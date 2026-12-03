@@ -7,6 +7,7 @@ import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
@@ -83,6 +84,17 @@ public abstract class DocumentMapper {
     @Mapping(target = "message", source = "texts.message")
     public abstract ApproveDocumentResponseDto toApproveResponse(Document document, DocumentApprovalEvent event,
                                                                  ApproveResponseTextsDto texts);
+
+    @Mapping(target = "id", source = "document.id")
+    @Mapping(target = "workflowStatus",
+            expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
+    @Mapping(target = "cycleNumber", source = "event.cycleNumber")
+    @Mapping(target = "returnedBy", source = "event.userId")
+    @Mapping(target = "returnedAt", source = "event.createdAt")
+    @Mapping(target = "comment", source = "event.comment")
+    @Mapping(target = "message", source = "message")
+    public abstract ReturnDocumentResponseDto toReturnResponse(Document document, DocumentApprovalEvent event,
+                                                               String message);
 
     public DocumentListResponseDto toListResponse(Page<Document> page, int requestedPage, int requestedSize) {
         return toListResponse(page, requestedPage, requestedSize, null, null);

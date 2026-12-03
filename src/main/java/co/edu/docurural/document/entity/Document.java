@@ -141,6 +141,21 @@ public class Document {
         this.workflowStatus = DocumentWorkflowStatus.APPROVED;
     }
 
+    /**
+     * IN_REVIEW → DRAFT (devolución con observaciones, HU-38). No cambia el ciclo: lo abre el siguiente
+     * envío. Acceso, permiso y autoría los valida el servicio.
+     *
+     * @param alreadyProcessedMessage mensaje ya resuelto para el conflicto si el documento no está en
+     *                                IN_REVIEW
+     * @throws ConflictException si el documento no está en IN_REVIEW
+     */
+    public void returnToAuthor(String alreadyProcessedMessage) {
+        if (this.workflowStatus != DocumentWorkflowStatus.IN_REVIEW) {
+            throw new ConflictException(alreadyProcessedMessage);
+        }
+        this.workflowStatus = DocumentWorkflowStatus.DRAFT;
+    }
+
     /** Marca el documento como eliminado lógicamente. */
     public void markAsDeleted() {
         this.status = DocumentStatus.DELETED;

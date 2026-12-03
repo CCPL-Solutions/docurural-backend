@@ -7,6 +7,7 @@ import co.edu.docurural.category.dto.UpdateCategoryStatusRequestDto;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.category.enums.CategoryStatus;
 import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
@@ -356,6 +357,10 @@ public final class TestFixtures {
 
     public static ApproveDocumentRequestDto approveDocumentRequest(String comment) {
         return new ApproveDocumentRequestDto(comment);
+    }
+
+    public static ReturnDocumentRequestDto returnDocumentRequest(String comment) {
+        return new ReturnDocumentRequestDto(comment);
     }
 
     public static DocumentApprovalEvent approvalEventSubmitted(Long id, Long documentId, int cycleNumber, Long userId) {
