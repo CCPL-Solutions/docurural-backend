@@ -52,7 +52,9 @@ public abstract class DocumentMapper {
     @Mapping(target = "workflowStatus",
             expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
     @Mapping(target = "submittedAt", source = "submittedAt")
-    public abstract DocumentDetailResponseDto toDetailResponse(Document document, LocalDateTime submittedAt);
+    @Mapping(target = "canApprove", source = "canApprove")
+    public abstract DocumentDetailResponseDto toDetailResponse(Document document, LocalDateTime submittedAt,
+                                                               boolean canApprove);
 
     @Mapping(source = "document.category.name", target = "category")
     @Mapping(target = "sensitivityLevel",

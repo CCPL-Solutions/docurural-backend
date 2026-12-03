@@ -145,6 +145,12 @@ Las transiciones posteriores las ejecuta `DocumentWorkflowService`, con las regl
 como `Long` (sin `@ManyToOne`, para no depender del módulo `user`) y se insertan en la misma transacción que la
 transición, no con `REQUIRES_NEW`: no son auditoría accesoria.
 
+`DocumentViewer.canResolveReviewOf(document)` es la regla de "puede aprobar o devolver" que expone la ficha
+(`canApprove`). Se construye con `isAuthorOf`, `activeApprover`, `canSeeSensitivity` y `Document.isInReview()`, las
+mismas piezas que comprueban `approve` y `returnToAuthor` (cada una con su mensaje propio). No dupliques esas
+condiciones en otro sitio; `DocumentWorkflowServiceTest` vigila con una matriz que el indicador y las transiciones no
+divergen.
+
 ## Módulo `category` — lectura para otros módulos
 
 | Interfaz               | Responsabilidad                                                                                  |
@@ -204,6 +210,7 @@ void create_persistsAndLogs_whenNameIsUnique()
 (`userAdmin(id)`, `userEditor(id)`, `userReader(id)`, `userApprover(id)`, `categoryActive(id, name)`,
 `categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
 `documentDraftInCycle(id, category, author, cycle)`, `documentInReviewInCycle(id, category, author, cycle)`,
+`documentInReviewWithSensitivity(id, category, author, level)`,
 `submitDocumentRequest(note)`, `approveDocumentRequest(comment)`, `returnDocumentRequest(comment)`, `viewerAdminApprover(id)`,
 `approvalEventSubmitted(id, documentId, cycle, userId)`, `viewerAdmin/Editor/Approver/Reader(id)`).
 

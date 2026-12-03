@@ -332,6 +332,14 @@ public final class TestFixtures {
         return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.ARCHIVED);
     }
 
+    /** Documento En revisión con la sensibilidad indicada (HU-29 + HU-37). */
+    public static Document documentInReviewWithSensitivity(Long id, Category category, User uploadedBy,
+                                                           SensitivityLevel sensitivityLevel) {
+        Document document = documentActive(id, category, uploadedBy, sensitivityLevel);
+        document.setWorkflowStatus(DocumentWorkflowStatus.IN_REVIEW);
+        return document;
+    }
+
     private static Document documentWithWorkflow(Long id, Category category, User uploadedBy,
                                                  DocumentWorkflowStatus workflowStatus) {
         Document document = documentActive(id, category, uploadedBy);

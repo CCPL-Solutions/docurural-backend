@@ -391,7 +391,8 @@ class DocumentControllerWebMvcTest {
                 "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7",
                 "INTERNAL",
                 "NOT_REQUIRED",
-                null);
+                null,
+                false);
 
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
@@ -404,7 +405,8 @@ class DocumentControllerWebMvcTest {
                 .andExpect(jsonPath("$.uploadedBy.id").value(10))
                 .andExpect(jsonPath("$.uploadedBy.fullName").value("Ana Admin"))
                 .andExpect(jsonPath("$.fileHash").value("3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7"))
-                .andExpect(jsonPath("$.fileFormat").value("PDF"));
+                .andExpect(jsonPath("$.fileFormat").value("PDF"))
+                .andExpect(jsonPath("$.canApprove").value(false));
     }
 
     @Test
@@ -602,7 +604,8 @@ class DocumentControllerWebMvcTest {
                 .andExpect(jsonPath("$.documents[0].id").value(47))
                 .andExpect(jsonPath("$.documents[0].title").value("Acta Consejo Directivo Marzo 2026"))
                 .andExpect(jsonPath("$.documents[0].category").value("Actas"))
-                .andExpect(jsonPath("$.documents[0].fileFormat").value("PDF"));
+                .andExpect(jsonPath("$.documents[0].fileFormat").value("PDF"))
+                .andExpect(jsonPath("$.documents[0].canApprove").doesNotExist());
     }
 
     @Test
@@ -846,7 +849,8 @@ class DocumentControllerWebMvcTest {
                 null,
                 "INTERNAL",
                 "DRAFT",
-                null);
+                null,
+                false);
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
         mockMvc.perform(get("/documents/48"))
@@ -1266,12 +1270,39 @@ class DocumentControllerWebMvcTest {
                 null,
                 "INTERNAL",
                 "IN_REVIEW",
-                SUBMITTED_AT);
+                SUBMITTED_AT,
+                false);
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
         mockMvc.perform(get("/documents/48"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"))
                 .andExpect(jsonPath("$.submittedAt").value("2026-11-29T10:15:30"));
+    }
+
+    @Test
+    void getById_includesCanApprove_whenTrue() throws Exception {
+        DocumentDetailResponseDto response = new DocumentDetailResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Acta de reunión",
+                new DocumentDetailResponseDto.CategoryRef(1L, "Actas"),
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
+                LocalDateTime.of(2026, 4, 10, 9, 30),
+                null,
+                "INTERNAL",
+                "IN_REVIEW",
+                SUBMITTED_AT,
+                true);
+        when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
+
+        mockMvc.perform(get("/documents/48"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.canApprove").value(true));
     }
 }

@@ -1,5 +1,7 @@
 package co.edu.docurural.document.service;
 
+import co.edu.docurural.category.entity.Category;
+import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.support.TestFixtures;
@@ -123,5 +125,89 @@ class DocumentViewerTest {
     void parse_returnsEmpty_whenBlankOrNull() {
         assertThat(DocumentWorkflowStatus.parse("  ")).isEmpty();
         assertThat(DocumentWorkflowStatus.parse(null)).isEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // isAuthorOf() / canResolveReviewOf() — HU-37/HU-38 criterio 1
+    // ------------------------------------------------------------------
+
+    private static final Category CATEGORY = TestFixtures.categoryRequiringApproval(1L, "Actas");
+
+    private static Document inReviewBy(Long authorId) {
+        return TestFixtures.documentInReview(48L, CATEGORY, TestFixtures.userEditor(authorId));
+    }
+
+    private static Document inReviewBy(Long authorId, SensitivityLevel level) {
+        return TestFixtures.documentInReviewWithSensitivity(48L, CATEGORY, TestFixtures.userEditor(authorId), level);
+    }
+
+    @Test
+    void isAuthorOf_returnsTrue_whenViewerUploadedDocument() {
+        assertThat(TestFixtures.viewerApprover(VIEWER_ID).isAuthorOf(inReviewBy(VIEWER_ID))).isTrue();
+    }
+
+    @Test
+    void isAuthorOf_returnsFalse_whenOtherUserUploadedDocument() {
+        assertThat(TestFixtures.viewerApprover(VIEWER_ID).isAuthorOf(inReviewBy(OTHER_AUTHOR_ID))).isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsTrue_whenEditorApproverIsNotAuthorAndDocumentInReview() {
+        assertThat(TestFixtures.viewerApprover(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID))).isTrue();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsTrue_whenAdminApproverIsNotAuthorAndDocumentInReview() {
+        assertThat(TestFixtures.viewerAdminApprover(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID)))
+                .isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SensitivityLevel.class, names = {"RESTRICTED", "CONFIDENTIAL"})
+    void canResolveReviewOf_returnsTrue_whenAdminApproverAndDocumentSensitive(SensitivityLevel level) {
+        assertThat(TestFixtures.viewerAdminApprover(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID, level)))
+                .isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SensitivityLevel.class, names = {"RESTRICTED", "CONFIDENTIAL"})
+    void canResolveReviewOf_returnsFalse_whenEditorApproverAndDocumentSensitive(SensitivityLevel level) {
+        assertThat(TestFixtures.viewerApprover(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID, level)))
+                .isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsFalse_whenEditorApproverIsAuthor() {
+        assertThat(TestFixtures.viewerApprover(VIEWER_ID).canResolveReviewOf(inReviewBy(VIEWER_ID))).isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsFalse_whenAdminApproverIsAuthorOfRestrictedDocument() {
+        assertThat(TestFixtures.viewerAdminApprover(VIEWER_ID)
+                .canResolveReviewOf(inReviewBy(VIEWER_ID, SensitivityLevel.RESTRICTED))).isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsFalse_whenAdminWithoutPermission() {
+        assertThat(TestFixtures.viewerAdmin(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID))).isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsFalse_whenEditorWithoutPermission() {
+        assertThat(TestFixtures.viewerEditor(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID))).isFalse();
+    }
+
+    @Test
+    void canResolveReviewOf_returnsFalse_whenReader() {
+        assertThat(TestFixtures.viewerReader(VIEWER_ID).canResolveReviewOf(inReviewBy(OTHER_AUTHOR_ID))).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentWorkflowStatus.class, names = {"NOT_REQUIRED", "DRAFT", "APPROVED", "ARCHIVED"})
+    void canResolveReviewOf_returnsFalse_whenDocumentNotInReview(DocumentWorkflowStatus status) {
+        Document document = inReviewBy(OTHER_AUTHOR_ID);
+        document.setWorkflowStatus(status);
+
+        assertThat(TestFixtures.viewerAdminApprover(VIEWER_ID).canResolveReviewOf(document)).isFalse();
     }
 }

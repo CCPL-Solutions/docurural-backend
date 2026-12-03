@@ -30,6 +30,11 @@ La fecha de cada versión corresponde a su **paso a producción**.
   RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador), exige observaciones de 10 a 1000 caracteres, registra
   el evento `RETURNED` en el ciclo vigente y la acción `RETURN_DOC` en la bitácora; responde 409 si el
   documento ya fue procesado. El autor puede corregirlo y volver a enviarlo, lo que abre un ciclo nuevo.
+- Añadido el indicador `canApprove` en la ficha del documento (`GET /documents/{id}`), ajuste de HU-37/HU-38
+  (criterio 1): `true` solo si el documento está `IN_REVIEW`, el usuario es un aprobador activo (ADMIN o EDITOR con
+  `canApprove`, leído de la base en cada consulta) distinto del autor y, en documentos `RESTRICTED`/`CONFIDENTIAL`,
+  ADMIN. Sale de las mismas reglas que aprobar y devolver; siempre presente, sin cambios en el acceso, la bitácora,
+  el listado ni la búsqueda.
 
 ### Changed
 

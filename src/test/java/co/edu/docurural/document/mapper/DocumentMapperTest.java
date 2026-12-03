@@ -79,7 +79,7 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentActive(48L, category, user);
         doc.setFileHash("3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7");
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null, false);
 
         assertThat(response.id()).isEqualTo(48L);
         assertThat(response.title()).isEqualTo(doc.getTitle());
@@ -98,20 +98,40 @@ class DocumentMapperTest {
     }
 
     @Test
+    void toDetailResponse_mapsCanApprove_whenTrue() {
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryActive(1L, "Actas"),
+                TestFixtures.userEditor(10L));
+
+        DocumentDetailResponseDto withIndicator = mapper.toDetailResponse(doc, null, true);
+
+        assertThat(withIndicator.canApprove()).isTrue();
+        assertThat(withIndicator).usingRecursiveComparison().ignoringFields("canApprove")
+                .isEqualTo(mapper.toDetailResponse(doc, null, false));
+    }
+
+    @Test
+    void toDetailResponse_mapsCanApprove_whenFalse() {
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryActive(1L, "Actas"),
+                TestFixtures.userEditor(10L));
+
+        assertThat(mapper.toDetailResponse(doc, null, false).canApprove()).isFalse();
+    }
+
+    @Test
     void toDetailResponse_mapsDescriptionAsNull_whenAbsent() {
         var category = TestFixtures.categoryActive(1L, "Actas");
         var user = TestFixtures.userAdmin(10L);
         Document doc = TestFixtures.documentActive(48L, category, user);
         doc.setDescription(null);
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null, false);
 
         assertThat(response.description()).isNull();
     }
 
     @Test
     void toDetailResponse_throwsOnNullDocument() {
-        assertThatThrownBy(() -> mapper.toDetailResponse(null, null))
+        assertThatThrownBy(() -> mapper.toDetailResponse(null, null, false))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -221,7 +241,7 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentDraft(48L,
                 TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, null, false);
 
         assertThat(response.workflowStatus()).isEqualTo("DRAFT");
     }
@@ -232,7 +252,7 @@ class DocumentMapperTest {
                 TestFixtures.categoryActive(1L, "Actas"), TestFixtures.userAdmin(10L));
         doc.setWorkflowStatus(null);
 
-        assertThat(mapper.toDetailResponse(doc, null).workflowStatus()).isNull();
+        assertThat(mapper.toDetailResponse(doc, null, false).workflowStatus()).isNull();
     }
 
     @Test
@@ -241,7 +261,7 @@ class DocumentMapperTest {
                 TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
         LocalDateTime submittedAt = LocalDateTime.of(2026, 11, 29, 10, 15, 30);
 
-        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, submittedAt);
+        DocumentDetailResponseDto response = mapper.toDetailResponse(doc, submittedAt, false);
 
         assertThat(response.submittedAt()).isEqualTo(submittedAt);
         assertThat(response.id()).isEqualTo(48L);
@@ -253,7 +273,7 @@ class DocumentMapperTest {
         Document doc = TestFixtures.documentDraft(48L,
                 TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L));
 
-        assertThat(mapper.toDetailResponse(doc, null).submittedAt()).isNull();
+        assertThat(mapper.toDetailResponse(doc, null, false).submittedAt()).isNull();
     }
 
     @Test

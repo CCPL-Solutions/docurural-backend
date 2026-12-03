@@ -153,7 +153,7 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
             throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
                     messageResolver.get("document.approve.forbidden"));
         }
-        if (viewer.userId().equals(document.getUploadedBy().getId())) {
+        if (viewer.isAuthorOf(document)) {
             throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
                     messageResolver.get("document.approve.own-document"));
         }

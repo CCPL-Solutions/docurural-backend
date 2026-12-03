@@ -54,7 +54,11 @@ public class DocumentQueryServiceImpl implements DocumentQueryService {
 
         documentAccessValidator.validateAccess(document, audit);
 
-        return documentMapper.toDetailResponse(document, currentSubmissionDate(document));
+        // Después del control de acceso: si no puede ver el documento, el 403 y su ACCESS_DENIED
+        // ocurren antes y el indicador no se calcula.
+        boolean canApprove = documentViewerResolver.current().canResolveReviewOf(document);
+
+        return documentMapper.toDetailResponse(document, currentSubmissionDate(document), canApprove);
     }
 
     /** Fecha del envío del ciclo en curso; solo existe mientras el documento está En revisión (HU-35). */
