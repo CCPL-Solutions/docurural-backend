@@ -25,6 +25,11 @@ La fecha de cada versión corresponde a su **paso a producción**.
   RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador; comentario opcional ≤ 1000 caracteres), registra el
   evento `APPROVED` con el ciclo vigente y la huella SHA-256 del archivo, y la acción `APPROVE_DOC` en la
   bitácora; responde 409 si el documento ya fue procesado.
+- Añadida la **devolución de documentos con observaciones** (HU-38): `POST /documents/{id}/return` pasa
+  un documento En revisión a Borrador (mismas condiciones que aprobar: aprobador activo distinto del autor;
+  RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador), exige observaciones de 10 a 1000 caracteres, registra
+  el evento `RETURNED` en el ciclo vigente y la acción `RETURN_DOC` en la bitácora; responde 409 si el
+  documento ya fue procesado. El autor puede corregirlo y volver a enviarlo, lo que abre un ciclo nuevo.
 
 ### Changed
 

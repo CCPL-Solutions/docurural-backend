@@ -11,6 +11,8 @@ import co.edu.docurural.document.dto.DocumentListResponseDto;
 import co.edu.docurural.document.dto.DocumentPageRequestDto;
 import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
+import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
@@ -375,6 +377,54 @@ public class DocumentController {
             HttpServletRequest httpRequest) {
         log.debug("POST /documents/{}/approve", id);
         ApproveDocumentResponseDto response = documentWorkflowService.approve(
+                id, request, auditContextResolver.resolve(httpRequest));
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * HU-38: devuelve al autor un documento En revisión con observaciones obligatorias (200).
+     *
+     * <p>El cuerpo es obligatorio. Las observaciones se validan aquí, antes de cualquier regla de negocio.
+     */
+    @Operation(
+            summary = "Devolver documento con observaciones",
+            description = "HU-38 — Pasa un documento de IN_REVIEW a DRAFT y registra el evento RETURNED con el "
+                    + "ciclo vigente y las observaciones (10 a 1000 caracteres). Mismas condiciones que aprobar: "
+                    + "aprobador activo distinto del autor; RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Documento devuelto al autor",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ReturnDocumentResponseDto.class))),
+            @ApiResponse(responseCode = "400", description = "Sin cuerpo, o observaciones ausentes, de menos de 10 "
+                    + "o de más de 1000 caracteres",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "401", description = "Token ausente o expirado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "403", description = "Rol READER, documento no visible para el usuario, "
+                    + "sin permiso de aprobar vigente o el usuario es el autor del documento",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "404", description = "No existe un documento activo con el ID indicado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "409", description = "El documento ya fue procesado por otro usuario "
+                    + "o no está en revisión",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "500", description = "Error interno del servidor",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class)))
+    })
+    @PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")
+    @PostMapping("/{id}/return")
+    public ResponseEntity<ReturnDocumentResponseDto> returnToAuthor(
+            @PathVariable Long id,
+            @Valid @RequestBody ReturnDocumentRequestDto request,
+            HttpServletRequest httpRequest) {
+        log.debug("POST /documents/{}/return", id);
+        ReturnDocumentResponseDto response = documentWorkflowService.returnToAuthor(
                 id, request, auditContextResolver.resolve(httpRequest));
         return ResponseEntity.ok(response);
     }

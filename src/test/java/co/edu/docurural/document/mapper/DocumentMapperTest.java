@@ -4,6 +4,7 @@ import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
 import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
 import co.edu.docurural.document.dto.ApproveResponseTextsDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
@@ -316,6 +317,32 @@ class DocumentMapperTest {
 
         assertThat(response.fileHash()).isNull();
         assertThat(response.fileHashNote()).isEqualTo("Sin hash disponible");
+    }
+
+    @Test
+    void toReturnResponse_mapsAllFields() {
+        Document doc = TestFixtures.documentDraftInCycle(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L), 2);
+        DocumentApprovalEvent event = DocumentApprovalEvent.builder()
+                .id(502L)
+                .documentId(48L)
+                .cycleNumber(2)
+                .eventType(DocumentApprovalEventType.RETURNED)
+                .userId(7L)
+                .comment("Falta la firma del rector en la página 2.")
+                .createdAt(TestFixtures.FIXED_CREATED_AT)
+                .build();
+
+        ReturnDocumentResponseDto response = mapper.toReturnResponse(doc, event,
+                "Documento devuelto al autor con sus observaciones");
+
+        assertThat(response.id()).isEqualTo(48L);
+        assertThat(response.workflowStatus()).isEqualTo("DRAFT");
+        assertThat(response.cycleNumber()).isEqualTo(2);
+        assertThat(response.returnedBy()).isEqualTo(7L);
+        assertThat(response.returnedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+        assertThat(response.comment()).isEqualTo("Falta la firma del rector en la página 2.");
+        assertThat(response.message()).isEqualTo("Documento devuelto al autor con sus observaciones");
     }
 
     @Test

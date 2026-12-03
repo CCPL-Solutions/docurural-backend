@@ -71,6 +71,7 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `POST`   | `/documents/batch`               | `ADMIN`, `EDITOR`                | Carga hasta 5 documentos simultáneamente (part `files`) con metadatos comunes. Devuelve un resultado por archivo.                                              |
 | `POST`   | `/documents/{id}/submit`         | `ADMIN`, `EDITOR` (autor)        | Envía a revisión un documento en `DRAFT` (HU-35). Cuerpo JSON opcional `{ "note": "..." }` (máx. 500). Registra el evento `SUBMITTED` y la acción `SUBMIT_DOC`. |
 | `POST`   | `/documents/{id}/approve`        | `ADMIN`, `EDITOR` (aprobador)    | Aprueba un documento en `IN_REVIEW` (HU-37, visto bueno digital). Cuerpo JSON opcional `{ "comment": "..." }` (máx. 1000). Registra el evento `APPROVED` con la huella SHA-256 y la acción `APPROVE_DOC`. |
+| `POST`   | `/documents/{id}/return`         | `ADMIN`, `EDITOR` (aprobador)    | Devuelve al autor un documento en `IN_REVIEW` (HU-38). Cuerpo JSON obligatorio `{ "comment": "..." }` (10 a 1000). Registra el evento `RETURNED` y la acción `RETURN_DOC`. |
 
 > Los endpoints `/view` y `/download` añaden los headers `X-File-Name` y `X-File-Size` en la respuesta.
 
@@ -120,6 +121,18 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
   - `404`: documento inexistente o eliminado.
   - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación concurrente que llega segunda ("El documento
     ya fue procesado por otro usuario. Actualice la pantalla").
+- **Devolución con observaciones** (HU-38): `POST /documents/{id}/return` pasa el documento de `IN_REVIEW` a `DRAFT`
+  sin cambiar el ciclo (el siguiente envío abre el ciclo N+1). Exige las mismas condiciones que la aprobación y usa
+  los mismos mensajes `403`/`409`. El evento `RETURNED` guarda las observaciones sin espacios externos.
+  - Cuerpo obligatorio: `{ "comment": "..." }`, de 10 a 1000 caracteres medidos sin espacios al inicio y al final.
+  - `200`: `{ "id", "workflowStatus": "DRAFT", "cycleNumber", "returnedBy", "returnedAt", "comment",
+    "message": "Documento devuelto al autor con sus observaciones" }`.
+  - `400`: sin cuerpo; `fieldErrors.comment` con "Debe indicar el motivo de la devolución" (ausente o en blanco),
+    "Las observaciones deben tener al menos 10 caracteres" o "Las observaciones no pueden exceder 1000 caracteres".
+  - `403`: READER; documento no visible (registra `ACCESS_DENIED`); sin permiso de aprobar vigente; el usuario es el
+    autor.
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación o devolución concurrente que llega segunda.
 
 ## Dashboard
 

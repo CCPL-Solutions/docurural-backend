@@ -5,6 +5,8 @@ import co.edu.docurural.activitylog.service.ActivityLogService;
 import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
 import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
 import co.edu.docurural.document.dto.ApproveResponseTextsDto;
+import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
@@ -52,13 +54,10 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
         document.submitForReview(messageResolver.get("document.workflow.not-draft"));
 
         documentRepository.save(document);
-        DocumentApprovalEvent event = documentApprovalEventRepository.save(DocumentApprovalEvent.builder()
-                .documentId(document.getId())
-                .cycleNumber(document.getCycleNumber())
-                .eventType(DocumentApprovalEventType.SUBMITTED)
-                .userId(actorId)
-                .comment(normalizeOptionalText(request == null ? null : request.note()))
-                .build());
+        DocumentApprovalEvent event = documentApprovalEventRepository.save(
+                newEvent(document, DocumentApprovalEventType.SUBMITTED, actorId)
+                        .comment(normalizeOptionalText(request == null ? null : request.note()))
+                        .build());
 
         activityLogService.record(ActivityAction.SUBMIT_DOC, audit, document.getId(),
                 "cycle_number: " + document.getCycleNumber());
@@ -77,19 +76,16 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
         Document document = findActiveForUpdate(id);
 
         documentAccessValidator.validateAccess(document, audit);
-        assertCanApprove(document);
+        assertCanResolveReview(document);
         document.approve(messageResolver.get("document.workflow.already-processed"));
 
         documentRepository.save(document);
         String fileHash = document.getFileHash();
-        DocumentApprovalEvent event = documentApprovalEventRepository.save(DocumentApprovalEvent.builder()
-                .documentId(document.getId())
-                .cycleNumber(document.getCycleNumber())
-                .eventType(DocumentApprovalEventType.APPROVED)
-                .userId(actorId)
-                .comment(normalizeOptionalText(request == null ? null : request.comment()))
-                .fileHashAtEvent(fileHash)
-                .build());
+        DocumentApprovalEvent event = documentApprovalEventRepository.save(
+                newEvent(document, DocumentApprovalEventType.APPROVED, actorId)
+                        .comment(normalizeOptionalText(request == null ? null : request.comment()))
+                        .fileHashAtEvent(fileHash)
+                        .build());
 
         activityLogService.record(ActivityAction.APPROVE_DOC, audit, document.getId(),
                 "cycle_number: " + document.getCycleNumber() + "; file_hash: " + (fileHash != null ? fileHash : "none"));
@@ -102,6 +98,42 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
                 new ApproveResponseTextsDto(fileHashNote, messageResolver.get("document.approved.success")));
     }
 
+    @Override
+    @Transactional
+    public ReturnDocumentResponseDto returnToAuthor(Long id, ReturnDocumentRequestDto request, AuditContext audit) {
+        Long actorId = requireActorUserId(audit);
+
+        Document document = findActiveForUpdate(id);
+
+        documentAccessValidator.validateAccess(document, audit);
+        assertCanResolveReview(document);
+        document.returnToAuthor(messageResolver.get("document.workflow.already-processed"));
+
+        documentRepository.save(document);
+        DocumentApprovalEvent event = documentApprovalEventRepository.save(
+                newEvent(document, DocumentApprovalEventType.RETURNED, actorId)
+                        .comment(request.comment().strip())
+                        .build());
+
+        activityLogService.record(ActivityAction.RETURN_DOC, audit, document.getId(),
+                "cycle_number: " + document.getCycleNumber());
+
+        log.info("Documento devuelto al autor: documentId={} cycleNumber={} returnedBy={}",
+                document.getId(), document.getCycleNumber(), actorId);
+
+        return documentMapper.toReturnResponse(document, event, messageResolver.get("document.returned.success"));
+    }
+
+    /** Evento del flujo en el ciclo vigente del documento; cada transición completa comentario y huella. */
+    private static DocumentApprovalEvent.DocumentApprovalEventBuilder newEvent(
+            Document document, DocumentApprovalEventType type, Long actorId) {
+        return DocumentApprovalEvent.builder()
+                .documentId(document.getId())
+                .cycleNumber(document.getCycleNumber())
+                .eventType(type)
+                .userId(actorId);
+    }
+
     /** Bloquea la fila del documento activo para serializar las transiciones del flujo. */
     private Document findActiveForUpdate(Long id) {
         return documentRepository.findForUpdateByIdAndStatus(id, DocumentStatus.ACTIVE)
@@ -110,11 +142,12 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
     }
 
     /**
-     * El permiso se lee de la base en cada solicitud ({@link DocumentViewerResolver}). La restricción de
-     * sensibilidad ya la aplicó {@code validateAccess}: un no-ADMIN no ve RESTRICTED/CONFIDENTIAL
-     * (HU-29). Nadie aprueba lo que cargó (D-03).
+     * Aprobar y devolver exigen lo mismo, con los mismos mensajes (HU-38 criterio 6): aprobador activo,
+     * leído de la base en cada solicitud ({@link DocumentViewerResolver}), y distinto del autor (D-03).
+     * La restricción de sensibilidad ya la aplicó {@code validateAccess}: un no-ADMIN no ve
+     * RESTRICTED/CONFIDENTIAL (HU-29).
      */
-    private void assertCanApprove(Document document) {
+    private void assertCanResolveReview(Document document) {
         DocumentViewer viewer = documentViewerResolver.current();
         if (!viewer.activeApprover()) {
             throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,

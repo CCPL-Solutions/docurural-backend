@@ -4,6 +4,7 @@ import co.edu.docurural.activitylog.enums.ActivityAction;
 import co.edu.docurural.activitylog.service.ActivityLogService;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.entity.DocumentApprovalEvent;
@@ -67,6 +68,7 @@ class DocumentWorkflowServiceTest {
     private static final Long APPROVER_ID = OTHER_EDITOR_ID;
     private static final AuditContext APPROVER_AUDIT = OTHER_AUDIT;
     private static final String FILE_HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    private static final String OBSERVATIONS = "Falta la firma del rector en la página 2.";
 
     @Mock
     DocumentRepository documentRepository;
@@ -681,6 +683,286 @@ class DocumentWorkflowServiceTest {
         givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
 
         service.approve(DOCUMENT_ID, null, APPROVER_AUDIT);
+
+        verify(documentRepository).findForUpdateByIdAndStatus(DOCUMENT_ID, DocumentStatus.ACTIVE);
+        verify(documentRepository, never()).findByIdAndStatus(any(), any());
+    }
+
+    // ==================================================================
+    // HU-38 — devolución con observaciones
+    // ==================================================================
+
+    private Document givenInReview() {
+        return givenLocked(TestFixtures.documentInReviewInCycle(DOCUMENT_ID, category, author, 1));
+    }
+
+    private ReturnDocumentResponseDto returnAsApprover() {
+        return service.returnToAuthor(DOCUMENT_ID, TestFixtures.returnDocumentRequest(OBSERVATIONS), APPROVER_AUDIT);
+    }
+
+    // ------------------------------------------------------------------
+    // US1 — el aprobador devuelve al autor
+    // ------------------------------------------------------------------
+
+    @Test
+    void returnToAuthor_movesToDraft_whenApproverIsNotAuthor() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        returnAsApprover();
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.DRAFT);
+        verify(documentRepository).save(document);
+    }
+
+    @Test
+    void returnToAuthor_keepsCycleNumber_whenReturning() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        returnAsApprover();
+
+        assertThat(document.getCycleNumber()).isEqualTo(1);
+    }
+
+    @Test
+    void returnToAuthor_recordsReturnedEvent_withCycleAndObservations() {
+        givenInReview().setFileHash(FILE_HASH);
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        returnAsApprover();
+
+        DocumentApprovalEvent event = capturedEvent();
+        assertThat(event.getDocumentId()).isEqualTo(DOCUMENT_ID);
+        assertThat(event.getCycleNumber()).isEqualTo(1);
+        assertThat(event.getEventType()).isEqualTo(DocumentApprovalEventType.RETURNED);
+        assertThat(event.getUserId()).isEqualTo(APPROVER_ID);
+        assertThat(event.getComment()).isEqualTo(OBSERVATIONS);
+        assertThat(event.getFileHashAtEvent()).isNull();
+    }
+
+    @Test
+    void returnToAuthor_trimsObservations_whenSurroundedBySpaces() {
+        givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        service.returnToAuthor(DOCUMENT_ID, TestFixtures.returnDocumentRequest("  " + OBSERVATIONS + "  "),
+                APPROVER_AUDIT);
+
+        assertThat(capturedEvent().getComment()).isEqualTo(OBSERVATIONS);
+    }
+
+    @Test
+    void returnToAuthor_logsReturnDoc_withCycleDetail() {
+        givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        returnAsApprover();
+
+        verify(activityLogService).record(ActivityAction.RETURN_DOC, APPROVER_AUDIT, DOCUMENT_ID, "cycle_number: 1");
+    }
+
+    @Test
+    void returnToAuthor_returnsResponse_withReturnerDateAndMessage() {
+        givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        ReturnDocumentResponseDto response = returnAsApprover();
+
+        assertThat(response.id()).isEqualTo(DOCUMENT_ID);
+        assertThat(response.workflowStatus()).isEqualTo("DRAFT");
+        assertThat(response.cycleNumber()).isEqualTo(1);
+        assertThat(response.returnedBy()).isEqualTo(APPROVER_ID);
+        assertThat(response.returnedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+        assertThat(response.comment()).isEqualTo(OBSERVATIONS);
+        assertThat(response.message()).isEqualTo("document.returned.success");
+    }
+
+    @Test
+    void returnToAuthor_allowsResubmission_inNextCycle() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+        returnAsApprover();
+
+        givenViewer(TestFixtures.viewerEditor(AUTHOR_ID));
+        service.submitForReview(DOCUMENT_ID, null, AUDIT);
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.IN_REVIEW);
+        assertThat(document.getCycleNumber()).isEqualTo(2);
+        verify(eventRepository, times(2)).save(any(DocumentApprovalEvent.class));
+    }
+
+    @Test
+    void returnToAuthor_throwsIllegalArgument_whenAuditIsNull() {
+        assertThatThrownBy(() -> service.returnToAuthor(DOCUMENT_ID,
+                TestFixtures.returnDocumentRequest(OBSERVATIONS), null))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verifyNoInteractions(documentRepository, eventRepository, activityLogService);
+    }
+
+    // ------------------------------------------------------------------
+    // US3 — solo un aprobador autorizado, distinto del autor
+    // ------------------------------------------------------------------
+
+    @Test
+    void returnToAuthor_throwsForbidden_whenEditorLacksApprovalPermission() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerEditor(APPROVER_ID));
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.approve.forbidden")
+                .extracting("code").isEqualTo(BusinessErrorCode.FORBIDDEN);
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.IN_REVIEW);
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_throwsForbidden_whenAdminLacksApprovalPermission() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerAdmin(ADMIN_ID));
+
+        assertThatThrownBy(() -> service.returnToAuthor(DOCUMENT_ID,
+                TestFixtures.returnDocumentRequest(OBSERVATIONS), ADMIN_AUDIT))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.approve.forbidden");
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.IN_REVIEW);
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_throwsForbidden_whenApproverIsAuthor() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerApprover(AUTHOR_ID));
+
+        assertThatThrownBy(() -> service.returnToAuthor(DOCUMENT_ID,
+                TestFixtures.returnDocumentRequest(OBSERVATIONS), AUDIT))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.approve.own-document")
+                .extracting("code").isEqualTo(BusinessErrorCode.FORBIDDEN);
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.IN_REVIEW);
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_throwsForbidden_whenAdminApproverIsAuthor() {
+        User adminAuthor = TestFixtures.userAdmin(ADMIN_ID);
+        givenLocked(TestFixtures.documentInReviewInCycle(DOCUMENT_ID, category, adminAuthor, 1));
+        givenViewer(TestFixtures.viewerAdminApprover(ADMIN_ID));
+
+        assertThatThrownBy(() -> service.returnToAuthor(DOCUMENT_ID,
+                TestFixtures.returnDocumentRequest(OBSERVATIONS), ADMIN_AUDIT))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.approve.own-document");
+
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_succeeds_whenAdminApproverIsNotAuthor() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerAdminApprover(ADMIN_ID));
+
+        service.returnToAuthor(DOCUMENT_ID, TestFixtures.returnDocumentRequest(OBSERVATIONS), ADMIN_AUDIT);
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.DRAFT);
+        assertThat(capturedEvent().getUserId()).isEqualTo(ADMIN_ID);
+    }
+
+    @Test
+    void returnToAuthor_propagatesAccessDenied_andSkipsPermissionCheck_whenDocumentNotVisible() {
+        Document document = givenInReview();
+        doThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN, "document.access.forbidden"))
+                .when(documentAccessValidator).validateAccess(document, APPROVER_AUDIT);
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.access.forbidden");
+
+        verify(documentViewerResolver, never()).current();
+        verifyNothingPersisted();
+    }
+
+    // ------------------------------------------------------------------
+    // US4 — conflicto de estado y documento inexistente
+    // ------------------------------------------------------------------
+
+    @ParameterizedTest
+    @MethodSource("notInReviewDocuments")
+    void returnToAuthor_throwsConflict_whenNotInReview(BiFunction<Category, User, Document> factory) {
+        Document document = givenLocked(factory.apply(category, author));
+        DocumentWorkflowStatus originalStatus = document.getWorkflowStatus();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("document.workflow.already-processed");
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(originalStatus);
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_throwsConflict_whenReturnedTwice() {
+        givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+        returnAsApprover();
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("document.workflow.already-processed");
+
+        verify(eventRepository, times(1)).save(any(DocumentApprovalEvent.class));
+        verify(activityLogService, times(1)).record(any(), any(), anyLong(), anyString());
+    }
+
+    @Test
+    void approve_throwsConflict_whenDocumentAlreadyReturned() {
+        Document document = givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+        returnAsApprover();
+
+        assertThatThrownBy(() -> service.approve(DOCUMENT_ID, null, APPROVER_AUDIT))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("document.workflow.already-processed");
+
+        assertThat(document.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.DRAFT);
+        assertThat(capturedEvent().getEventType()).isEqualTo(DocumentApprovalEventType.RETURNED);
+    }
+
+    @Test
+    void returnToAuthor_throwsForbiddenNotConflict_whenUnauthorizedUserTargetsApprovedDocument() {
+        givenLocked(TestFixtures.documentApproved(DOCUMENT_ID, category, author));
+        givenViewer(TestFixtures.viewerEditor(APPROVER_ID));
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.approve.forbidden");
+    }
+
+    @Test
+    void returnToAuthor_throwsNotFound_whenDocumentMissingOrDeleted() {
+        when(documentRepository.findForUpdateByIdAndStatus(DOCUMENT_ID, DocumentStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(this::returnAsApprover)
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("document.not-found");
+
+        verifyNoInteractions(documentAccessValidator);
+        verifyNothingPersisted();
+    }
+
+    @Test
+    void returnToAuthor_locksRow_viaFindForUpdate() {
+        givenInReview();
+        givenViewer(TestFixtures.viewerApprover(APPROVER_ID));
+
+        returnAsApprover();
 
         verify(documentRepository).findForUpdateByIdAndStatus(DOCUMENT_ID, DocumentStatus.ACTIVE);
         verify(documentRepository, never()).findByIdAndStatus(any(), any());

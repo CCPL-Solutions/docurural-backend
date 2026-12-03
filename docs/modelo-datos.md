@@ -93,6 +93,12 @@ inserta un evento `APPROVED` (el visto bueno) con el comentario opcional y, en `
 `documents.file_hash` vigente (`NULL` si el documento no la tiene). La acción `APPROVE_DOC` de `activity_log` lleva
 el detalle `cycle_number: N; file_hash: <hash|none>`.
 
+La devolución (HU-38) pasa `documents.workflow_status` de `IN_REVIEW` a `DRAFT` sin cambiar `cycle_number` (el
+siguiente envío abre el ciclo N+1) e inserta un evento `RETURNED` con las observaciones obligatorias en `comment` y
+`file_hash_at_event` en `NULL`. La acción `RETURN_DOC` de `activity_log` lleva el detalle `cycle_number: N`; las
+observaciones no se copian a la bitácora. Cada ciclo tiene a lo sumo un evento de resolución (`APPROVED` o
+`RETURNED`).
+
 ## Enums de dominio
 
 | Enum                | Valores                                                                                                                                                |
@@ -105,7 +111,7 @@ el detalle `cycle_number: N; file_hash: <hash|none>`.
 | `DocumentFormat`         | `PDF`, `DOCX`, `XLSX`, `JPG`, `PNG`                                                                                                                             |
 | `CategoryStatus`          | `ACTIVE`, `INACTIVE`                                                                                                                                               |
 | `SensitivityLevel`         | `INTERNAL`, `RESTRICTED`, `CONFIDENTIAL` (jerárquico)                                                                                                                 |
-| `ActivityAction`            | `LOGIN`, `LOGOUT`, `UPLOAD`, `DOWNLOAD`, `VIEW`, `EDIT_DOC`, `DELETE_DOC`, `CREATE_USER`, `EDIT_USER`, `ACTIVATE_USER`, `DEACTIVATE_USER`, `CREATE_CATEGORY`, `EDIT_CATEGORY`, `ACTIVATE_CATEGORY`, `DEACTIVATE_CATEGORY`, `SEARCH`, `ACCESS_DENIED`, `SUBMIT_DOC`, `APPROVE_DOC` |
+| `ActivityAction`            | `LOGIN`, `LOGOUT`, `UPLOAD`, `DOWNLOAD`, `VIEW`, `EDIT_DOC`, `DELETE_DOC`, `CREATE_USER`, `EDIT_USER`, `ACTIVATE_USER`, `DEACTIVATE_USER`, `CREATE_CATEGORY`, `EDIT_CATEGORY`, `ACTIVATE_CATEGORY`, `DEACTIVATE_CATEGORY`, `SEARCH`, `ACCESS_DENIED`, `SUBMIT_DOC`, `APPROVE_DOC`, `RETURN_DOC` |
 | `BusinessErrorCode`          | `INVALID_ARGUMENT` (400), `FORBIDDEN` (403), `PAYLOAD_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415)                                                                  |
 
 ## Categorías predefinidas

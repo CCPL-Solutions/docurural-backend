@@ -22,5 +22,6 @@ public enum ActivityAction {
     SEARCH,
     ACCESS_DENIED,
     SUBMIT_DOC,
-    APPROVE_DOC
+    APPROVE_DOC,
+    RETURN_DOC
 }
