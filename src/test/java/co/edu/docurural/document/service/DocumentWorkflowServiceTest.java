@@ -15,6 +15,7 @@ import co.edu.docurural.document.mapper.DocumentMapper;
 import co.edu.docurural.document.repository.DocumentApprovalEventRepository;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.shared.audit.AuditContext;
+import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
 import co.edu.docurural.shared.exception.ConflictException;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mapstruct.factory.Mappers;
@@ -36,8 +38,10 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -966,5 +970,66 @@ class DocumentWorkflowServiceTest {
 
         verify(documentRepository).findForUpdateByIdAndStatus(DOCUMENT_ID, DocumentStatus.ACTIVE);
         verify(documentRepository, never()).findByIdAndStatus(any(), any());
+    }
+
+    // ------------------------------------------------------------------
+    // Coherencia del indicador canApprove con aprobar y devolver (spec 008, FR-004)
+    // ------------------------------------------------------------------
+
+    static Stream<Arguments> reviewResolutionMatrix() {
+        List<Function<Long, DocumentViewer>> viewers = List.of(
+                TestFixtures::viewerReader, TestFixtures::viewerEditor, TestFixtures::viewerAdmin,
+                TestFixtures::viewerApprover, TestFixtures::viewerAdminApprover);
+        return viewers.stream().flatMap(viewer -> Stream.of(true, false).flatMap(viewerIsAuthor ->
+                Stream.of(DocumentWorkflowStatus.values()).flatMap(status ->
+                        Stream.of(SensitivityLevel.values()).map(level -> {
+                            DocumentViewer resolved = viewer.apply(APPROVER_ID);
+                            return Arguments.of(resolved.role() + (resolved.activeApprover() ? "+approver" : ""),
+                                    resolved, viewerIsAuthor, status, level);
+                        }))));
+    }
+
+    @ParameterizedTest(name = "{0} author={2} {3} {4}")
+    @MethodSource("reviewResolutionMatrix")
+    void canResolveReviewOf_matchesApproveAndReturnOutcome_forEveryViewerAndDocument(
+            String label, DocumentViewer viewer, boolean viewerIsAuthor,
+            DocumentWorkflowStatus status, SensitivityLevel level) {
+        // Validador de acceso real: la sensibilidad (HU-29) y la visibilidad por estado (HU-42) se evalúan de verdad.
+        DocumentAccessValidator realAccessValidator =
+                new DocumentAccessValidator(activityLogService, messageResolver, documentViewerResolver);
+        DocumentWorkflowServiceImpl workflow = new DocumentWorkflowServiceImpl(documentRepository, eventRepository,
+                realAccessValidator, documentViewerResolver, activityLogService, messageResolver, documentMapper);
+        Long authorId = viewerIsAuthor ? APPROVER_ID : AUTHOR_ID;
+        Document forApprove = documentFor(authorId, status, level);
+        Document forReturn = documentFor(authorId, status, level);
+        when(documentViewerResolver.current()).thenReturn(viewer);
+        when(documentRepository.findForUpdateByIdAndStatus(DOCUMENT_ID, DocumentStatus.ACTIVE))
+                .thenReturn(Optional.of(forApprove), Optional.of(forReturn));
+
+        boolean expected = viewer.canResolveReviewOf(documentFor(authorId, status, level));
+
+        assertThat(succeeds(() -> workflow.approve(DOCUMENT_ID,
+                TestFixtures.approveDocumentRequest(null), APPROVER_AUDIT)))
+                .as("approve").isEqualTo(expected);
+        assertThat(succeeds(() -> workflow.returnToAuthor(DOCUMENT_ID,
+                TestFixtures.returnDocumentRequest(OBSERVATIONS), APPROVER_AUDIT)))
+                .as("returnToAuthor").isEqualTo(expected);
+    }
+
+    private Document documentFor(Long authorId, DocumentWorkflowStatus status, SensitivityLevel level) {
+        Document document = TestFixtures.documentInReviewWithSensitivity(
+                DOCUMENT_ID, category, TestFixtures.userEditor(authorId), level);
+        document.setWorkflowStatus(status);
+        return document;
+    }
+
+    /** true si la transición se acepta; false si se rechaza por acceso, permiso, autoría (403) o estado (409). */
+    private static boolean succeeds(Runnable transition) {
+        try {
+            transition.run();
+            return true;
+        } catch (BusinessRuleException | ConflictException rejected) {
+            return false;
+        }
     }
 }

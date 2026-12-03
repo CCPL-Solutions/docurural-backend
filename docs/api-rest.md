@@ -133,6 +133,13 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
     autor.
   - `404`: documento inexistente o eliminado.
   - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación o devolución concurrente que llega segunda.
+- **Indicador `canApprove` en la ficha** (ajuste de HU-37/HU-38, criterio 1): `GET /documents/{id}` añade
+  `canApprove` (boolean, siempre presente). Es `true` solo si el documento está `IN_REVIEW`, el usuario es un
+  aprobador activo (ADMIN o EDITOR con `canApprove`, leído de la base en cada consulta, no del JWT) que no lo cargó
+  y, si el documento es `RESTRICTED`/`CONFIDENTIAL`, es ADMIN; sale de las mismas reglas que `POST /approve` y
+  `POST /return`. El cliente lo usa para mostrar los botones "Aprobar" y "Devolver con observaciones"; el backend
+  sigue validando cada acción (`409` si otro aprobador se adelantó). Calcularlo no registra nada en la bitácora y
+  no cambia el acceso a la ficha. No aparece en el listado, la búsqueda ni el dashboard.
 
 ## Dashboard
 

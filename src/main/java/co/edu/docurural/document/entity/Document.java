@@ -126,6 +126,11 @@ public class Document {
         this.cycleNumber += 1;
     }
 
+    /** En revisión: el único estado que se puede aprobar o devolver (HU-37/HU-38). */
+    public boolean isInReview() {
+        return this.workflowStatus == DocumentWorkflowStatus.IN_REVIEW;
+    }
+
     /**
      * IN_REVIEW → APPROVED (visto bueno, HU-37). No abre ciclo. Acceso, permiso y autoría los valida
      * el servicio.
@@ -135,7 +140,7 @@ public class Document {
      * @throws ConflictException si el documento no está en IN_REVIEW
      */
     public void approve(String alreadyProcessedMessage) {
-        if (this.workflowStatus != DocumentWorkflowStatus.IN_REVIEW) {
+        if (!isInReview()) {
             throw new ConflictException(alreadyProcessedMessage);
         }
         this.workflowStatus = DocumentWorkflowStatus.APPROVED;
@@ -150,7 +155,7 @@ public class Document {
      * @throws ConflictException si el documento no está en IN_REVIEW
      */
     public void returnToAuthor(String alreadyProcessedMessage) {
-        if (this.workflowStatus != DocumentWorkflowStatus.IN_REVIEW) {
+        if (!isInReview()) {
             throw new ConflictException(alreadyProcessedMessage);
         }
         this.workflowStatus = DocumentWorkflowStatus.DRAFT;

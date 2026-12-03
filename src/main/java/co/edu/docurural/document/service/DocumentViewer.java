@@ -1,5 +1,6 @@
 package co.edu.docurural.document.service;
 
+import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.user.enums.UserRole;
@@ -40,6 +41,25 @@ public record DocumentViewer(Long userId, UserRole role, boolean activeApprover)
     /** D-06: los no oficiales solo los ven su autor, los aprobadores activos y los ADMIN. */
     public boolean canSeeWorkflowOf(DocumentWorkflowStatus status, Long authorId) {
         return status.isOfficial() || canSeeAllUnofficial() || userId.equals(authorId);
+    }
+
+    /** D-03: nadie aprueba ni devuelve un documento que cargó, aunque tenga el permiso. */
+    public boolean isAuthorOf(Document document) {
+        return userId.equals(document.getUploadedBy().getId());
+    }
+
+    /**
+     * Si el usuario puede aprobar o devolver el documento ahora mismo (HU-37/HU-38, criterio 1).
+     * Combina las mismas piezas que comprueban las transiciones —sensibilidad (HU-29, vía
+     * {@link DocumentAccessValidator}), permiso vigente, autoría y estado—, así que no puede divergir
+     * de ellas. Puro: no lanza ni registra nada. La visibilidad por estado no se repite: un aprobador
+     * activo ve todos los documentos no oficiales.
+     */
+    public boolean canResolveReviewOf(Document document) {
+        return document.isInReview()
+                && canSeeSensitivity(document.getSensitivityLevel())
+                && activeApprover
+                && !isAuthorOf(document);
     }
 
     /** Estados que el usuario puede ofrecer como filtro: un READER solo los oficiales. */
