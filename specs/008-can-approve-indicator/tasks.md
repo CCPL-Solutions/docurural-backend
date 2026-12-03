@@ -132,7 +132,7 @@ description: "Lista de tareas del indicador canApprove en la ficha del documento
 - [X] T023 [P] En `docs/api-rest.md`, sección Documentos, junto a la viñeta de `submittedAt` (HU-35) o al final de la de devolución (HU-38): "`GET /documents/{id}` añade `canApprove` (boolean, siempre presente): si el usuario puede aprobar o devolver el documento ahora mismo, con las mismas condiciones que `POST /approve` y `POST /return`. El cliente lo usa para mostrar los botones; el backend sigue validando cada acción (409 si otro aprobador se adelantó). No aparece en el listado, la búsqueda ni el dashboard." (contracts/documents-api.md)
 - [X] T024 [P] En `CLAUDE.md`, en el párrafo de `DocumentWorkflowService`/visibilidad del módulo `document`, añadir: "`DocumentViewer.canResolveReviewOf(document)` es la regla de 'puede aprobar o devolver' que expone la ficha (`canApprove`); se construye con `isAuthorOf`, `activeApprover`, `canSeeSensitivity` y `Document.isInReview()`, las mismas piezas que usan `approve` y `returnToAuthor`. No duplicar esas condiciones en otro sitio."
 - [X] T025 Ejecutar `./mvnw clean verify` en la raíz: todo en verde y umbrales JaCoCo (≥80 % líneas, ≥65 % ramas) cumplidos
-- [ ] T026 Ejecutar la validación manual de `specs/008-can-approve-indicator/quickstart.md` (pasos 1–11) y marcar el resultado
+- [X] T026 Ejecutar la validación manual de `specs/008-can-approve-indicator/quickstart.md` (pasos 1–11) y marcar el resultado
 
 ---
 
