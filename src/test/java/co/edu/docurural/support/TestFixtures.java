@@ -6,6 +6,7 @@ import co.edu.docurural.category.dto.UpdateCategoryRequestDto;
 import co.edu.docurural.category.dto.UpdateCategoryStatusRequestDto;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.category.enums.CategoryStatus;
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
@@ -347,6 +348,16 @@ public final class TestFixtures {
         return new SubmitDocumentRequestDto(note);
     }
 
+    public static Document documentInReviewInCycle(Long id, Category category, User uploadedBy, int cycleNumber) {
+        Document document = documentInReview(id, category, uploadedBy);
+        document.setCycleNumber(cycleNumber);
+        return document;
+    }
+
+    public static ApproveDocumentRequestDto approveDocumentRequest(String comment) {
+        return new ApproveDocumentRequestDto(comment);
+    }
+
     public static DocumentApprovalEvent approvalEventSubmitted(Long id, Long documentId, int cycleNumber, Long userId) {
         return DocumentApprovalEvent.builder()
                 .id(id)
@@ -368,6 +379,10 @@ public final class TestFixtures {
 
     public static DocumentViewer viewerApprover(Long id) {
         return new DocumentViewer(id, UserRole.EDITOR, true);
+    }
+
+    public static DocumentViewer viewerAdminApprover(Long id) {
+        return new DocumentViewer(id, UserRole.ADMIN, true);
     }
 
     public static DocumentViewer viewerReader(Long id) {

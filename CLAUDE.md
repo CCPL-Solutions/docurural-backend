@@ -127,21 +127,21 @@ public abstract class DocumentMapper {
 | `DocumentSearchService`  | Búsqueda con JPA Specification + filtros paginados (`DocumentSearchFiltersDto`, `DocumentPageRequestDto`); opciones del panel de filtros |
 | `DocumentContentService` | Servicio de archivo: `openForView` / `openForDownload` con `Content-Disposition`                         |
 | `DocumentBatchService`   | Carga por lote (hasta 5 archivos)                                                                        |
-| `DocumentWorkflowService` | Transiciones del flujo de aprobación: `submitForReview` (HU-35); approve, return y archive llegarán con HU-37 a HU-39. Bloquea la fila (`findForUpdateByIdAndStatus`) y registra cada paso en `document_approval_events` |
+| `DocumentWorkflowService` | Transiciones del flujo de aprobación: `submitForReview` (HU-35) y `approve` (HU-37); return y archive llegarán con HU-38 y HU-39. Bloquea la fila (`findForUpdateByIdAndStatus`) y registra cada paso en `document_approval_events` |
 
 `DocumentHashService` (cálculo del SHA-256 de integridad) es un servicio de apoyo interno, fuera del reparto
 CQRS.
 
 La visibilidad de documentos (sensibilidad de HU-29 + estado del flujo de HU-42) vive en un único lugar:
 `DocumentViewer` decide y `DocumentSpecifications.visibleTo(viewer)` lo traduce a SQL. `DocumentViewerResolver` arma el
-visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (solo para EDITOR). El listado, la
+visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (ADMIN y EDITOR). El listado, la
 búsqueda, el dashboard y `DocumentAccessValidator` usan esa misma regla; no se debe duplicar en otro servicio.
 
 El estado inicial del flujo de aprobación (`DocumentWorkflowStatus`) lo fija `DocumentCommandService` en cada carga
 consultando `CategoryQueryService.requiresApproval` (HU-33); ninguna otra operación lo recalcula.
 
 Las transiciones posteriores las ejecuta `DocumentWorkflowService`, con las reglas de estado en métodos de dominio de
-`Document` (`submitForReview`). Los eventos del flujo (`DocumentApprovalEvent`) son solo de adición, guardan `userId`
+`Document` (`submitForReview`, `approve`). Los eventos del flujo (`DocumentApprovalEvent`) son solo de adición, guardan `userId`
 como `Long` (sin `@ManyToOne`, para no depender del módulo `user`) y se insertan en la misma transacción que la
 transición, no con `REQUIRES_NEW`: no son auditoría accesoria.
 
@@ -203,7 +203,8 @@ void create_persistsAndLogs_whenNameIsUnique()
 **Fixtures** — usar siempre los builders de `src/test/java/co/edu/docurural/support/TestFixtures.java`
 (`userAdmin(id)`, `userEditor(id)`, `userReader(id)`, `userApprover(id)`, `categoryActive(id, name)`,
 `categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
-`documentDraftInCycle(id, category, author, cycle)`, `submitDocumentRequest(note)`,
+`documentDraftInCycle(id, category, author, cycle)`, `documentInReviewInCycle(id, category, author, cycle)`,
+`submitDocumentRequest(note)`, `approveDocumentRequest(comment)`, `viewerAdminApprover(id)`,
 `approvalEventSubmitted(id, documentId, cycle, userId)`, `viewerAdmin/Editor/Approver/Reader(id)`).
 
 **JaCoCo** — excluidas del umbral (configurado en `pom.xml`): `**/dto/**`, `**/entity/**`,

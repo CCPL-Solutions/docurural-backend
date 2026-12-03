@@ -1,6 +1,8 @@
 package co.edu.docurural.document.controller;
 
 import co.edu.docurural.document.dto.ActiveFiltersResponseDto;
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
 import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentFileContentDto;
@@ -1000,6 +1002,120 @@ class DocumentControllerWebMvcTest {
                 .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
 
         mockMvc.perform(post("/documents/99/submit"))
+                .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // POST /documents/{id}/approve (HU-37)
+    // ------------------------------------------------------------------
+
+    private static final LocalDateTime APPROVED_AT = LocalDateTime.of(2026, 12, 2, 9, 40, 12);
+    private static final String FILE_HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    private static ApproveDocumentResponseDto approveResponse() {
+        return new ApproveDocumentResponseDto(48L, "APPROVED", 1, 7L, APPROVED_AT, "Conforme",
+                FILE_HASH, null, "Documento aprobado");
+    }
+
+    @Test
+    void approve_returns200_withResponseBody() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"Conforme\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(48))
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.cycleNumber").value(1))
+                .andExpect(jsonPath("$.approvedBy").value(7))
+                .andExpect(jsonPath("$.approvedAt").value("2026-12-02T09:40:12"))
+                .andExpect(jsonPath("$.comment").value("Conforme"))
+                .andExpect(jsonPath("$.fileHash").value(FILE_HASH))
+                .andExpect(jsonPath("$.fileHashNote").doesNotExist())
+                .andExpect(jsonPath("$.message").value("Documento aprobado"));
+
+        ArgumentCaptor<ApproveDocumentRequestDto> captor = ArgumentCaptor.forClass(ApproveDocumentRequestDto.class);
+        verify(documentWorkflowService).approve(eq(48L), captor.capture(), eq(EDITOR_AUDIT));
+        assertThat(captor.getValue().comment()).isEqualTo("Conforme");
+    }
+
+    @Test
+    void approve_returns200_whenBodyIsOmitted() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), isNull(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"));
+
+        verify(documentWorkflowService).approve(eq(48L), isNull(), eq(EDITOR_AUDIT));
+    }
+
+    @Test
+    void approve_returns400_whenCommentExceeds1000Chars() throws Exception {
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"" + "a".repeat(1001) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void approve_accepts1000CharComment_atLimit() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"" + "a".repeat(1000) + "\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void approve_requiresAdminOrEditorRole() throws Exception {
+        // En @WebMvcTest la seguridad está desactivada: la regla de rol se verifica en la anotación.
+        PreAuthorize rule = DocumentController.class
+                .getMethod("approve", Long.class, ApproveDocumentRequestDto.class, HttpServletRequest.class)
+                .getAnnotation(PreAuthorize.class);
+
+        assertThat(rule).isNotNull();
+        assertThat(rule.value()).isEqualTo("hasAnyRole('ADMIN', 'EDITOR')");
+    }
+
+    @Test
+    void approve_returns403_whenServiceRejectsPermission() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), any()))
+                .thenThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                        "No tiene permisos para aprobar documentos"));
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("No tiene permisos para aprobar documentos"));
+    }
+
+    @Test
+    void approve_returns409_whenAlreadyProcessed() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), any()))
+                .thenThrow(new ConflictException("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+    }
+
+    @Test
+    void approve_returns404_whenDocumentNotFound() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(99L), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
+
+        mockMvc.perform(post("/documents/99/approve"))
                 .andExpect(status().isNotFound());
     }
 

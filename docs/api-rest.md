@@ -70,6 +70,7 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `POST`   | `/documents`                     | `ADMIN`, `EDITOR`                | Carga un documento (`multipart/form-data`, part `file`) con sus metadatos. Máximo 10 MB.                                                                     |
 | `POST`   | `/documents/batch`               | `ADMIN`, `EDITOR`                | Carga hasta 5 documentos simultáneamente (part `files`) con metadatos comunes. Devuelve un resultado por archivo.                                              |
 | `POST`   | `/documents/{id}/submit`         | `ADMIN`, `EDITOR` (autor)        | Envía a revisión un documento en `DRAFT` (HU-35). Cuerpo JSON opcional `{ "note": "..." }` (máx. 500). Registra el evento `SUBMITTED` y la acción `SUBMIT_DOC`. |
+| `POST`   | `/documents/{id}/approve`        | `ADMIN`, `EDITOR` (aprobador)    | Aprueba un documento en `IN_REVIEW` (HU-37, visto bueno digital). Cuerpo JSON opcional `{ "comment": "..." }` (máx. 1000). Registra el evento `APPROVED` con la huella SHA-256 y la acción `APPROVE_DOC`. |
 
 > Los endpoints `/view` y `/download` añaden los headers `X-File-Name` y `X-File-Size` en la respuesta.
 
@@ -104,6 +105,21 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
     está en borrador. Actualice la pantalla").
   - `GET /documents/{id}` añade `submittedAt`: la fecha del envío del ciclo en curso si el documento está
     `IN_REVIEW`; `null` en cualquier otro estado.
+- **Aprobación — visto bueno digital** (HU-37): `POST /documents/{id}/approve` pasa el documento de `IN_REVIEW` a
+  `APPROVED` sin cambiar el ciclo. Solo aprueba un usuario activo con `canApprove` (leído de la base en cada
+  solicitud, también para ADMIN) que no sea el autor; un documento `RESTRICTED`/`CONFIDENTIAL` solo lo aprueba un
+  ADMIN aprobador. El evento `APPROVED` guarda el comentario y la huella SHA-256 vigente (`file_hash_at_event`).
+  El cuerpo puede omitirse; un comentario vacío se guarda como ausente.
+  - `200`: `{ "id", "workflowStatus": "APPROVED", "cycleNumber", "approvedBy", "approvedAt", "comment", "fileHash",
+    "fileHashNote", "message": "Documento aprobado" }`. Sin huella: `fileHash: null` y
+    `fileHashNote: "Sin hash disponible"`.
+  - `400`: el comentario supera 1000 caracteres.
+  - `403`: READER; documento no visible para el usuario (registra `ACCESS_DENIED`); sin permiso de aprobar vigente
+    ("No tiene permisos para aprobar documentos"); el usuario es el autor ("No puede aprobar un documento que usted
+    mismo cargó").
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación concurrente que llega segunda ("El documento
+    ya fue procesado por otro usuario. Actualice la pantalla").
 
 ## Dashboard
 

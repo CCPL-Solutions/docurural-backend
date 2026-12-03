@@ -20,11 +20,18 @@ La fecha de cada versión corresponde a su **paso a producción**.
   de revisión numerado, registra el evento `SUBMITTED` en la nueva tabla `document_approval_events`
   (migración `V7__create_document_approval_events.sql`) y la acción `SUBMIT_DOC` en la bitácora;
   responde 409 si el documento ya no está en borrador. La ficha del documento añade `submittedAt`.
+- Añadida la **aprobación de documentos con visto bueno digital** (HU-37): `POST /documents/{id}/approve`
+  pasa un documento En revisión a Aprobado (solo un aprobador activo distinto del autor;
+  RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador; comentario opcional ≤ 1000 caracteres), registra el
+  evento `APPROVED` con el ciclo vigente y la huella SHA-256 del archivo, y la acción `APPROVE_DOC` en la
+  bitácora; responde 409 si el documento ya fue procesado.
 
 ### Changed
 
 - Enmendada la constitución a 1.1.0: `DocumentWorkflowService` se suma al reparto CQRS del módulo
   `document`.
+- El permiso de aprobar del ADMIN se consulta en la base en cada solicitud (antes solo el del EDITOR):
+  un ADMIN sin la casilla no puede aprobar.
 
 ## [1.1.0] - 2026-11-30
 

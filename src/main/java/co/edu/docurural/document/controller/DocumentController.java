@@ -1,5 +1,7 @@
 package co.edu.docurural.document.controller;
 
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
 import co.edu.docurural.document.dto.BatchUploadDocumentRequestDto;
 import co.edu.docurural.document.dto.BatchUploadDocumentResponseDto;
 import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
@@ -325,6 +327,54 @@ public class DocumentController {
             HttpServletRequest httpRequest) {
         log.debug("POST /documents/{}/submit", id);
         SubmitDocumentResponseDto response = documentWorkflowService.submitForReview(
+                id, request, auditContextResolver.resolve(httpRequest));
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * HU-37: aprueba un documento En revisión y registra el visto bueno digital (200).
+     *
+     * <p>El cuerpo es opcional: sin él, la aprobación se registra sin comentario. No se declara
+     * {@code consumes} para aceptar también la solicitud sin cuerpo ni {@code Content-Type}.
+     */
+    @Operation(
+            summary = "Aprobar documento (visto bueno digital)",
+            description = "HU-37 — Pasa un documento de IN_REVIEW a APPROVED y registra el evento APPROVED con el "
+                    + "ciclo vigente, el comentario y la huella SHA-256 del archivo. Solo un aprobador activo "
+                    + "distinto del autor; RESTRICTED/CONFIDENTIAL solo un ADMIN aprobador.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Documento aprobado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApproveDocumentResponseDto.class))),
+            @ApiResponse(responseCode = "400", description = "El comentario supera los 1000 caracteres",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "401", description = "Token ausente o expirado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "403", description = "Rol READER, documento no visible para el usuario, "
+                    + "sin permiso de aprobar vigente o el usuario es el autor del documento",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "404", description = "No existe un documento activo con el ID indicado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "409", description = "El documento ya fue procesado por otro usuario "
+                    + "o no está en revisión",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "500", description = "Error interno del servidor",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class)))
+    })
+    @PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")
+    @PostMapping("/{id}/approve")
+    public ResponseEntity<ApproveDocumentResponseDto> approve(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) ApproveDocumentRequestDto request,
+            HttpServletRequest httpRequest) {
+        log.debug("POST /documents/{}/approve", id);
+        ApproveDocumentResponseDto response = documentWorkflowService.approve(
                 id, request, auditContextResolver.resolve(httpRequest));
         return ResponseEntity.ok(response);
     }

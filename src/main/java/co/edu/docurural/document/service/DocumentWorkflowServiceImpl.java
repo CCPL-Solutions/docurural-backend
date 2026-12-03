@@ -2,6 +2,9 @@ package co.edu.docurural.document.service;
 
 import co.edu.docurural.activitylog.enums.ActivityAction;
 import co.edu.docurural.activitylog.service.ActivityLogService;
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
+import co.edu.docurural.document.dto.ApproveResponseTextsDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
@@ -42,9 +45,7 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
     public SubmitDocumentResponseDto submitForReview(Long id, SubmitDocumentRequestDto request, AuditContext audit) {
         Long actorId = requireActorUserId(audit);
 
-        Document document = documentRepository.findForUpdateByIdAndStatus(id, DocumentStatus.ACTIVE)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        messageResolver.get("document.not-found", id)));
+        Document document = findActiveForUpdate(id);
 
         documentAccessValidator.validateAccess(document, audit);
         assertCanSubmit(document);
@@ -56,7 +57,7 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
                 .cycleNumber(document.getCycleNumber())
                 .eventType(DocumentApprovalEventType.SUBMITTED)
                 .userId(actorId)
-                .comment(normalizeNote(request))
+                .comment(normalizeOptionalText(request == null ? null : request.note()))
                 .build());
 
         activityLogService.record(ActivityAction.SUBMIT_DOC, audit, document.getId(),
@@ -68,6 +69,63 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
         return documentMapper.toSubmitResponse(document, event, messageResolver.get("document.submitted.success"));
     }
 
+    @Override
+    @Transactional
+    public ApproveDocumentResponseDto approve(Long id, ApproveDocumentRequestDto request, AuditContext audit) {
+        Long actorId = requireActorUserId(audit);
+
+        Document document = findActiveForUpdate(id);
+
+        documentAccessValidator.validateAccess(document, audit);
+        assertCanApprove(document);
+        document.approve(messageResolver.get("document.workflow.already-processed"));
+
+        documentRepository.save(document);
+        String fileHash = document.getFileHash();
+        DocumentApprovalEvent event = documentApprovalEventRepository.save(DocumentApprovalEvent.builder()
+                .documentId(document.getId())
+                .cycleNumber(document.getCycleNumber())
+                .eventType(DocumentApprovalEventType.APPROVED)
+                .userId(actorId)
+                .comment(normalizeOptionalText(request == null ? null : request.comment()))
+                .fileHashAtEvent(fileHash)
+                .build());
+
+        activityLogService.record(ActivityAction.APPROVE_DOC, audit, document.getId(),
+                "cycle_number: " + document.getCycleNumber() + "; file_hash: " + (fileHash != null ? fileHash : "none"));
+
+        log.info("Documento aprobado: documentId={} cycleNumber={} approvedBy={}",
+                document.getId(), document.getCycleNumber(), actorId);
+
+        String fileHashNote = fileHash == null ? messageResolver.get("document.approval.no-hash") : null;
+        return documentMapper.toApproveResponse(document, event,
+                new ApproveResponseTextsDto(fileHashNote, messageResolver.get("document.approved.success")));
+    }
+
+    /** Bloquea la fila del documento activo para serializar las transiciones del flujo. */
+    private Document findActiveForUpdate(Long id) {
+        return documentRepository.findForUpdateByIdAndStatus(id, DocumentStatus.ACTIVE)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        messageResolver.get("document.not-found", id)));
+    }
+
+    /**
+     * El permiso se lee de la base en cada solicitud ({@link DocumentViewerResolver}). La restricción de
+     * sensibilidad ya la aplicó {@code validateAccess}: un no-ADMIN no ve RESTRICTED/CONFIDENTIAL
+     * (HU-29). Nadie aprueba lo que cargó (D-03).
+     */
+    private void assertCanApprove(Document document) {
+        DocumentViewer viewer = documentViewerResolver.current();
+        if (!viewer.activeApprover()) {
+            throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                    messageResolver.get("document.approve.forbidden"));
+        }
+        if (viewer.userId().equals(document.getUploadedBy().getId())) {
+            throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                    messageResolver.get("document.approve.own-document"));
+        }
+    }
+
     /** El permiso de aprobar no autoriza a enviar documentos ajenos (HU-35 criterio 6). */
     private void assertCanSubmit(Document document) {
         DocumentViewer viewer = documentViewerResolver.current();
@@ -77,11 +135,12 @@ public class DocumentWorkflowServiceImpl implements DocumentWorkflowService {
         }
     }
 
-    private static String normalizeNote(SubmitDocumentRequestDto request) {
-        if (request == null || request.note() == null || request.note().isBlank()) {
+    /** Nota o comentario opcional: vacío o en blanco se guarda como ausente. */
+    private static String normalizeOptionalText(String text) {
+        if (text == null || text.isBlank()) {
             return null;
         }
-        return request.note().trim();
+        return text.trim();
     }
 
     private static Long requireActorUserId(AuditContext audit) {

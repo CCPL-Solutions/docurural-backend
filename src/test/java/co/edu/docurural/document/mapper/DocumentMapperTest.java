@@ -2,11 +2,15 @@ package co.edu.docurural.document.mapper;
 
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
+import co.edu.docurural.document.dto.ApproveResponseTextsDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.support.TestFixtures;
 import org.junit.jupiter.api.Test;
@@ -265,6 +269,53 @@ class DocumentMapperTest {
         assertThat(response.cycleNumber()).isEqualTo(2);
         assertThat(response.submittedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
         assertThat(response.message()).isEqualTo("Documento enviado a revisión");
+    }
+
+    private static DocumentApprovalEvent approvedEvent(String fileHash) {
+        return DocumentApprovalEvent.builder()
+                .id(501L)
+                .documentId(48L)
+                .cycleNumber(2)
+                .eventType(DocumentApprovalEventType.APPROVED)
+                .userId(7L)
+                .comment("Conforme")
+                .fileHashAtEvent(fileHash)
+                .createdAt(TestFixtures.FIXED_CREATED_AT)
+                .build();
+    }
+
+    private static Document approvedDocument() {
+        Document doc = TestFixtures.documentInReviewInCycle(48L,
+                TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userEditor(20L), 2);
+        doc.setWorkflowStatus(DocumentWorkflowStatus.APPROVED);
+        return doc;
+    }
+
+    @Test
+    void toApproveResponse_mapsAllFields_whenHashPresent() {
+        String hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+        ApproveDocumentResponseDto response = mapper.toApproveResponse(approvedDocument(), approvedEvent(hash),
+                new ApproveResponseTextsDto(null, "Documento aprobado"));
+
+        assertThat(response.id()).isEqualTo(48L);
+        assertThat(response.workflowStatus()).isEqualTo("APPROVED");
+        assertThat(response.cycleNumber()).isEqualTo(2);
+        assertThat(response.approvedBy()).isEqualTo(7L);
+        assertThat(response.approvedAt()).isEqualTo(TestFixtures.FIXED_CREATED_AT);
+        assertThat(response.comment()).isEqualTo("Conforme");
+        assertThat(response.fileHash()).isEqualTo(hash);
+        assertThat(response.fileHashNote()).isNull();
+        assertThat(response.message()).isEqualTo("Documento aprobado");
+    }
+
+    @Test
+    void toApproveResponse_mapsNullHashAndNote_whenHashAbsent() {
+        ApproveDocumentResponseDto response = mapper.toApproveResponse(approvedDocument(), approvedEvent(null),
+                new ApproveResponseTextsDto("Sin hash disponible", "Documento aprobado"));
+
+        assertThat(response.fileHash()).isNull();
+        assertThat(response.fileHashNote()).isEqualTo("Sin hash disponible");
     }
 
     @Test

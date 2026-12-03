@@ -63,7 +63,7 @@ INTERNAL < RESTRICTED < CONFIDENTIAL
 La regla vive en `DocumentViewer` y se aplica con `DocumentSpecifications.visibleTo` en el listado, la búsqueda y el
 dashboard, y con `DocumentAccessValidator` en el acceso directo (ficha, `/view`, `/download`). La sensibilidad se
 evalúa primero (HU-29 prevalece). `DocumentViewerResolver` arma el visor en cada solicitud y consulta `can_approve`
-en la base solo para `EDITOR`.
+en la base para `ADMIN` y `EDITOR` (nunca para `READER`).
 
 | Visor                          | INTERNAL oficial | INTERNAL en Borrador o En revisión, propio | INTERNAL en Borrador o En revisión, ajeno | RESTRICTED / CONFIDENTIAL |
 |--------------------------------|:----------------:|:------------------------------------------:|:-----------------------------------------:|:-------------------------:|
@@ -87,6 +87,21 @@ Oficial = `NOT_REQUIRED`, `APPROVED` o `ARCHIVED`. El detalle del `ACCESS_DENIED
    documentos ajenos.
 
 La nota para el revisor no se escribe en los logs de la aplicación.
+
+## Aprobación — visto bueno digital (HU-37)
+
+`POST /documents/{id}/approve` aplica cuatro controles, en este orden, y solo después comprueba el estado (`409`):
+
+1. **Rol:** `@PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")`; un `READER` recibe `403`.
+2. **Acceso:** la misma regla de visibilidad de HU-29 y HU-42. Un aprobador no `ADMIN` no ve documentos
+   `RESTRICTED`/`CONFIDENTIAL`, recibe `403` y se registra `ACCESS_DENIED`.
+3. **Permiso vigente:** `canApprove`, estado `ACTIVE` y rol distinto de `READER`, leídos de la base en cada
+   solicitud (no del JWT). Un `ADMIN` sin la casilla no aprueba; retirar el permiso o desactivar al usuario surte
+   efecto aunque su token siga vigente.
+4. **Separación de funciones:** nadie aprueba un documento que cargó, aunque sea `ADMIN` con permiso (D-03).
+
+El permiso se evalúa antes que el estado para no revelar el estado del documento a quien no podría aprobarlo. El
+comentario del aprobador no se escribe en los logs de la aplicación.
 
 ## Rutas públicas
 

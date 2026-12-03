@@ -18,9 +18,9 @@ public class DocumentViewerResolver {
     private final UserService userService;
 
     /**
-     * Devuelve el visor actual. El permiso de aprobar se consulta en la base en cada llamada y no se
-     * toma del JWT, para que retirarlo surta efecto de inmediato (HU-32). Solo un EDITOR necesita la
-     * consulta: el ADMIN ve todo y un READER nunca puede ser aprobador.
+     * Devuelve el visor actual. El permiso de aprobar se consulta en la base en cada llamada para
+     * ADMIN y EDITOR, y no se toma del JWT, para que retirarlo surta efecto de inmediato (HU-32). Un
+     * ADMIN sin la casilla no puede aprobar (HU-37). Un READER nunca es aprobador y no se consulta.
      *
      * @throws IllegalStateException si no hay un usuario autenticado
      */
@@ -29,7 +29,7 @@ public class DocumentViewerResolver {
         if (authentication == null || !(authentication.getPrincipal() instanceof CustomUserPrincipal principal)) {
             throw new IllegalStateException("No hay un usuario autenticado");
         }
-        boolean activeApprover = principal.getRole() == UserRole.EDITOR
+        boolean activeApprover = principal.getRole() != UserRole.READER
                 && userService.isActiveApprover(principal.getId());
         return new DocumentViewer(principal.getId(), principal.getRole(), activeApprover);
     }

@@ -1,6 +1,8 @@
 package co.edu.docurural.document.mapper;
 
 import co.edu.docurural.document.dto.ActiveFiltersResponseDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
+import co.edu.docurural.document.dto.ApproveResponseTextsDto;
 import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentListResponseDto;
@@ -68,6 +70,19 @@ public abstract class DocumentMapper {
     @Mapping(target = "message", source = "message")
     public abstract SubmitDocumentResponseDto toSubmitResponse(Document document, DocumentApprovalEvent event,
                                                                String message);
+
+    @Mapping(target = "id", source = "document.id")
+    @Mapping(target = "workflowStatus",
+            expression = "java(document.getWorkflowStatus() != null ? document.getWorkflowStatus().name() : null)")
+    @Mapping(target = "cycleNumber", source = "event.cycleNumber")
+    @Mapping(target = "approvedBy", source = "event.userId")
+    @Mapping(target = "approvedAt", source = "event.createdAt")
+    @Mapping(target = "comment", source = "event.comment")
+    @Mapping(target = "fileHash", source = "event.fileHashAtEvent")
+    @Mapping(target = "fileHashNote", source = "texts.fileHashNote")
+    @Mapping(target = "message", source = "texts.message")
+    public abstract ApproveDocumentResponseDto toApproveResponse(Document document, DocumentApprovalEvent event,
+                                                                 ApproveResponseTextsDto texts);
 
     public DocumentListResponseDto toListResponse(Page<Document> page, int requestedPage, int requestedSize) {
         return toListResponse(page, requestedPage, requestedSize, null, null);
