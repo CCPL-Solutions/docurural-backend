@@ -20,5 +20,8 @@ public enum ActivityAction {
     ACTIVATE_CATEGORY,
     DEACTIVATE_CATEGORY,
     SEARCH,
-    ACCESS_DENIED
+    ACCESS_DENIED,
+    SUBMIT_DOC,
+    APPROVE_DOC,
+    RETURN_DOC
 }

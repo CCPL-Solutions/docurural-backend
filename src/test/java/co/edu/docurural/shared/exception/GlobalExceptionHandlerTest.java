@@ -81,6 +81,22 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void handleFieldValidation_status400_withSingleFieldError() {
+        FieldValidationException ex = new FieldValidationException(
+                "changeReason", "Debe indicar el motivo del cambio");
+
+        ResponseEntity<ApiErrorResponseDto> response = handler.handleFieldValidation(ex, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().status()).isEqualTo(400);
+        assertThat(response.getBody().error()).isEqualTo("Bad Request");
+        assertThat(response.getBody().message()).isEqualTo("Errores de validación");
+        assertThat(response.getBody().fieldErrors())
+                .containsExactly(java.util.Map.entry("changeReason", "Debe indicar el motivo del cambio"));
+    }
+
+    @Test
     void handleHttpMessageNotReadable_status400_genericMessage() {
         HttpMessageNotReadableException ex = new HttpMessageNotReadableException(
                 "JSON inválido",

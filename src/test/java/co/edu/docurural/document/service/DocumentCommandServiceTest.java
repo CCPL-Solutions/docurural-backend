@@ -11,9 +11,21 @@ import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
+import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.shared.exception.FieldValidationException;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataIntegrityViolationException;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
+import co.edu.docurural.document.repository.DocumentApprovalEventRepository;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.storage.FileStorageService;
 import co.edu.docurural.document.storage.StoredFile;
@@ -49,6 +61,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -86,6 +99,8 @@ class DocumentCommandServiceTest {
     SensitivityPolicy sensitivityPolicy;
     @Mock
     CategoryQueryService categoryQueryService;
+    @Mock
+    DocumentApprovalEventRepository documentApprovalEventRepository;
     @Spy
     DocumentMapper documentMapper = Mappers.getMapper(DocumentMapper.class);
 
@@ -238,9 +253,9 @@ class DocumentCommandServiceTest {
         Document doc = TestFixtures.documentActive(48L, currentCategory, uploader);
         UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
                 "Acta Consejo Directivo Marzo 2026 - Revisado", 2L, "Secretaría",
-                doc.getDocumentDate().plusDays(1), "Versión corregida del acta", SensitivityLevel.INTERNAL);
+                doc.getDocumentDate().plusDays(1), "Versión corregida del acta", SensitivityLevel.INTERNAL, null);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(2L)).thenReturn(Optional.of(newCategory));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -265,9 +280,9 @@ class DocumentCommandServiceTest {
         String originalDescription = doc.getDescription();
         UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
                 "Acta Consejo Directivo Marzo 2026 - Revisado", 1L,
-                doc.getResponsibleArea(), doc.getDocumentDate(), null, SensitivityLevel.INTERNAL);
+                doc.getResponsibleArea(), doc.getDocumentDate(), null, SensitivityLevel.INTERNAL, null);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -284,9 +299,9 @@ class DocumentCommandServiceTest {
         User admin = TestFixtures.userAdmin(ACTOR_ID);
         Document doc = TestFixtures.documentActive(48L, category, TestFixtures.userEditor(30L));
         UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
-                doc.getTitle(), category.getId(), doc.getResponsibleArea(), doc.getDocumentDate(), null, SensitivityLevel.INTERNAL);
+                doc.getTitle(), category.getId(), doc.getResponsibleArea(), doc.getDocumentDate(), null, SensitivityLevel.INTERNAL, null);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(category.getId())).thenReturn(Optional.of(category));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
 
@@ -308,7 +323,7 @@ class DocumentCommandServiceTest {
         Document doc = TestFixtures.documentActive(48L, category, foreignUploader);
         UpdateDocumentMetadataRequestDto request = TestFixtures.updateDocumentMetadataRequest(1L);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
         when(userRepository.findById(editorActorId)).thenReturn(Optional.of(editor));
         when(messageResolver.get("document.edit.forbidden")).thenReturn("No tiene permisos para editar este documento");
@@ -331,7 +346,7 @@ class DocumentCommandServiceTest {
         Document doc = TestFixtures.documentActive(48L, TestFixtures.categoryActive(1L, "Actas"), TestFixtures.userEditor(12L));
         UpdateDocumentMetadataRequestDto request = TestFixtures.updateDocumentMetadataRequest(9L);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(9L)).thenReturn(Optional.of(inactiveCategory));
 
         assertThatThrownBy(() -> documentCommandService.updateMetadata(48L, request, AUDIT))
@@ -351,7 +366,7 @@ class DocumentCommandServiceTest {
         User uploader = TestFixtures.userAdmin(20L);
         Document doc = TestFixtures.documentActive(48L, category, uploader);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
 
         DeleteDocumentResponseDto response = documentCommandService.deleteLogical(48L, AUDIT);
@@ -368,7 +383,7 @@ class DocumentCommandServiceTest {
 
     @Test
     void deleteLogical_throwsNotFound_whenDocumentMissingOrAlreadyDeleted() {
-        when(documentRepository.findByIdAndStatus(99L, DocumentStatus.ACTIVE)).thenReturn(Optional.empty());
+        when(documentRepository.findForUpdateByIdAndStatus(99L, DocumentStatus.ACTIVE)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentCommandService.deleteLogical(99L, AUDIT))
                 .isInstanceOf(ResourceNotFoundException.class);
@@ -612,9 +627,9 @@ class DocumentCommandServiceTest {
         Document doc = TestFixtures.documentActive(48L, category, TestFixtures.userEditor(20L));
         UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
                 doc.getTitle(), 1L, doc.getResponsibleArea(), doc.getDocumentDate(), null,
-                SensitivityLevel.RESTRICTED);
+                SensitivityLevel.RESTRICTED, null);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -633,9 +648,9 @@ class DocumentCommandServiceTest {
         Document doc = TestFixtures.documentActive(48L, category, TestFixtures.userEditor(20L));
         UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
                 doc.getTitle(), 1L, doc.getResponsibleArea(), doc.getDocumentDate(), null,
-                SensitivityLevel.INTERNAL);
+                SensitivityLevel.INTERNAL, null);
 
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(1L)).thenReturn(Optional.of(category));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
         doThrow(new BusinessRuleException(BusinessErrorCode.INVALID_ARGUMENT,
@@ -888,7 +903,7 @@ class DocumentCommandServiceTest {
     void deleteLogical_keepsWorkflowStatus_whenDocumentIsDraft() {
         Document doc = TestFixtures.documentDraft(48L,
                 TestFixtures.categoryRequiringApproval(1L, "Actas"), TestFixtures.userAdmin(20L));
-        when(documentRepository.findByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
 
         documentCommandService.deleteLogical(48L, AUDIT);
@@ -916,7 +931,7 @@ class DocumentCommandServiceTest {
     }
 
     private void stubMetadataUpdate(Document doc, Category newCategory) {
-        when(documentRepository.findByIdAndStatus(doc.getId(), DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(documentRepository.findForUpdateByIdAndStatus(doc.getId(), DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
         when(categoryRepository.findById(newCategory.getId())).thenReturn(Optional.of(newCategory));
         when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(TestFixtures.userAdmin(ACTOR_ID)));
         when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -926,5 +941,361 @@ class DocumentCommandServiceTest {
         ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
         verify(documentRepository).save(captor.capture());
         return captor.getValue();
+    }
+
+    // HU-40: restricciones de edición y eliminación según el estado del flujo
+    // ------------------------------------------------------------------
+
+    private static final Long AUTHOR_ID = 33L;
+    private static final AuditContext AUTHOR_AUDIT = new AuditContext(AUTHOR_ID, "127.0.0.1");
+    private static final String VALID_REASON = "Se corrige la fecha del acta digitada mal";
+
+    private void stubEditContext(Document doc, User actor) {
+        Category category = doc.getCategory();
+        when(documentRepository.findForUpdateByIdAndStatus(doc.getId(), DocumentStatus.ACTIVE))
+                .thenReturn(Optional.of(doc));
+        when(categoryRepository.findById(category.getId())).thenReturn(Optional.of(category));
+        when(userRepository.findById(actor.getId())).thenReturn(Optional.of(actor));
+    }
+
+    private void assertNoEditEffects(Document doc, String originalTitle) {
+        assertThat(doc.getTitle()).isEqualTo(originalTitle);
+        verify(documentRepository, never()).save(any());
+        verify(activityLogService, never()).record(any(), any(), any(), any());
+        verify(documentApprovalEventRepository, never()).save(any());
+    }
+
+    private static void assertConflict(ThrowingCallable call, String expectedKey) {
+        assertThatThrownBy(call)
+                .isInstanceOf(ConflictException.class)
+                .hasMessage(expectedKey);
+    }
+
+    /** El motivo del cambio se rechaza como error del campo {@code changeReason} (HU-40). */
+    private static void assertChangeReasonFieldError(ThrowingCallable call, String expectedKey) {
+        assertThatThrownBy(call)
+                .isInstanceOf(FieldValidationException.class)
+                .hasMessage(expectedKey)
+                .satisfies(ex -> assertThat(((FieldValidationException) ex).getField()).isEqualTo("changeReason"));
+    }
+
+    @Test
+    void updateMetadata_throwsConflictInReview_whenAuthorEditorEdits() {
+        User author = TestFixtures.userEditor(AUTHOR_ID);
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"), author);
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, author);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L), AUTHOR_AUDIT), "document.edit.locked.in-review");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsConflictInReview_whenAdminEdits() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, admin);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, VALID_REASON), AUDIT), "document.edit.locked.in-review");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsConflictArchived_whenAdminEdits() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentArchived(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, admin);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, VALID_REASON), AUDIT), "document.edit.locked.archived");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsConflictArchived_whenAuthorEditorEdits() {
+        User author = TestFixtures.userEditor(AUTHOR_ID);
+        Document doc = TestFixtures.documentArchived(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"), author);
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, author);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L), AUTHOR_AUDIT), "document.edit.locked.archived");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsForbidden_whenForeignEditorEditsInReview() {
+        User foreignEditor = TestFixtures.userEditor(50L);
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, foreignEditor);
+
+        assertThatThrownBy(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L), new AuditContext(50L, "127.0.0.1")))
+                .isInstanceOf(BusinessRuleException.class)
+                .satisfies(ex -> {
+                    BusinessRuleException businessEx = (BusinessRuleException) ex;
+                    assertThat(businessEx.getCode()).isEqualTo(BusinessErrorCode.FORBIDDEN);
+                    assertThat(businessEx.getMessage()).isEqualTo("document.edit.forbidden");
+                });
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsConflict_beforeSensitivityRules_whenInReview() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentInReview(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        stubEditContext(doc, admin);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, SensitivityLevel.RESTRICTED), AUDIT),
+                "document.edit.locked.in-review");
+
+        verify(sensitivityPolicy, never()).validateRequestedLevel(any(), any());
+        verify(sensitivityPolicy, never()).validateRolePermission(any(), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentWorkflowStatus.class, names = {"IN_REVIEW", "APPROVED", "ARCHIVED"})
+    void deleteLogical_throwsConflict_whenDocumentIsNotDeletable(DocumentWorkflowStatus workflowStatus) {
+        Document doc = TestFixtures.documentActive(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        doc.setWorkflowStatus(workflowStatus);
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+
+        assertConflict(() -> documentCommandService.deleteLogical(48L, AUDIT), "document.delete.not-allowed");
+
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.ACTIVE);
+        verify(documentRepository, never()).save(any());
+        verify(activityLogService, never()).record(any(), any(), any(), any());
+    }
+
+    @Test
+    void updateMetadata_updatesApprovedAndRecordsEvent_whenAdminGivesValidReason() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        doc.setCycleNumber(2);
+        doc.setFileHash("a".repeat(64));
+        String originalPath = doc.getFilePath();
+        stubEditContext(doc, admin);
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateDocumentMetadataResponseDto response = documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, "  " + VALID_REASON + "  "), AUDIT);
+
+        assertThat(response.workflowStatus()).isEqualTo("APPROVED");
+        assertThat(doc.getWorkflowStatus()).isEqualTo(DocumentWorkflowStatus.APPROVED);
+        assertThat(doc.getFilePath()).isEqualTo(originalPath);
+        assertThat(doc.getFileHash()).isEqualTo("a".repeat(64));
+        assertThat(doc.getCycleNumber()).isEqualTo(2);
+
+        ArgumentCaptor<DocumentApprovalEvent> eventCaptor = ArgumentCaptor.forClass(DocumentApprovalEvent.class);
+        verify(documentApprovalEventRepository).save(eventCaptor.capture());
+        DocumentApprovalEvent event = eventCaptor.getValue();
+        assertThat(event.getDocumentId()).isEqualTo(48L);
+        assertThat(event.getEventType()).isEqualTo(DocumentApprovalEventType.METADATA_CHANGED);
+        assertThat(event.getCycleNumber()).isEqualTo(2);
+        assertThat(event.getUserId()).isEqualTo(ACTOR_ID);
+        assertThat(event.getComment()).isEqualTo(VALID_REASON);
+        assertThat(event.getFileHashAtEvent()).isNull();
+
+        ArgumentCaptor<String> detailCaptor = ArgumentCaptor.forClass(String.class);
+        verify(activityLogService).record(eq(ActivityAction.EDIT_DOC), eq(AUDIT), eq(48L), detailCaptor.capture());
+        assertThat(detailCaptor.getValue())
+                .startsWith("motivo: " + VALID_REASON + "; campos: ")
+                .contains("title: Acta Consejo Directivo Marzo 2026 → Acta Consejo Directivo Marzo 2026 - Revisado");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void updateMetadata_throwsBadRequest_whenApprovedAndReasonMissing(String reason) {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, admin);
+
+        assertChangeReasonFieldError(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, reason), AUDIT), "document.change-reason.required");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_throwsBadRequest_whenApprovedAndReasonTooShort() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, admin);
+
+        assertChangeReasonFieldError(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, "  corto    "), AUDIT), "document.change-reason.min");
+
+        assertNoEditEffects(doc, originalTitle);
+        verify(sensitivityPolicy, never()).validateRequestedLevel(any(), any());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {VALID_REASON})
+    void updateMetadata_throwsConflictApproved_whenAuthorEditorEdits(String reason) {
+        User author = TestFixtures.userEditor(AUTHOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"), author);
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, author);
+
+        assertConflict(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, reason), AUTHOR_AUDIT), "document.edit.locked.approved");
+
+        assertNoEditEffects(doc, originalTitle);
+    }
+
+    @Test
+    void updateMetadata_returnsNoChanges_whenApprovedReasonValidAndNothingChanged() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        stubEditContext(doc, admin);
+        UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
+                doc.getTitle(), 1L, doc.getResponsibleArea(), doc.getDocumentDate(), null,
+                doc.getSensitivityLevel(), VALID_REASON);
+
+        UpdateDocumentMetadataResponseDto response = documentCommandService.updateMetadata(48L, request, AUDIT);
+
+        assertThat(response.message()).isEqualTo("document.updated.no-changes");
+        verify(documentRepository, never()).save(any());
+        verify(activityLogService, never()).record(any(), any(), any(), any());
+        verify(documentApprovalEventRepository, never()).save(any());
+    }
+
+    @Test
+    void updateMetadata_includesCategoryAndSensitivityTransitions_whenApprovedAndBothChange() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        Category newCategory = TestFixtures.categoryRequiringApproval(5L, "Resoluciones");
+        when(documentRepository.findForUpdateByIdAndStatus(48L, DocumentStatus.ACTIVE)).thenReturn(Optional.of(doc));
+        when(categoryRepository.findById(5L)).thenReturn(Optional.of(newCategory));
+        when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(admin));
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+        UpdateDocumentMetadataRequestDto request = new UpdateDocumentMetadataRequestDto(
+                doc.getTitle(), 5L, doc.getResponsibleArea(), doc.getDocumentDate(), null,
+                SensitivityLevel.RESTRICTED, VALID_REASON);
+
+        documentCommandService.updateMetadata(48L, request, AUDIT);
+
+        ArgumentCaptor<String> detailCaptor = ArgumentCaptor.forClass(String.class);
+        verify(activityLogService).record(eq(ActivityAction.EDIT_DOC), eq(AUDIT), eq(48L), detailCaptor.capture());
+        assertThat(detailCaptor.getValue())
+                .contains("categoryId: 1 → 5")
+                .contains("sensitivityLevel: INTERNAL → RESTRICTED");
+    }
+
+    @Test
+    void updateMetadata_recordsOneEventPerCorrection_whenApprovedEditedTwice() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        doc.setCycleNumber(1);
+        stubEditContext(doc, admin);
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+        String secondReason = "Se corrige el área responsable del acta";
+        UpdateDocumentMetadataRequestDto second = new UpdateDocumentMetadataRequestDto(
+                "Acta Consejo Directivo Marzo 2026 - Revisado", 1L, "Secretaría",
+                LocalDate.of(2026, 3, 15), null, SensitivityLevel.INTERNAL, secondReason);
+
+        documentCommandService.updateMetadata(48L, TestFixtures.updateDocumentMetadataRequest(1L, VALID_REASON), AUDIT);
+        documentCommandService.updateMetadata(48L, second, AUDIT);
+
+        ArgumentCaptor<DocumentApprovalEvent> eventCaptor = ArgumentCaptor.forClass(DocumentApprovalEvent.class);
+        verify(documentApprovalEventRepository, times(2)).save(eventCaptor.capture());
+        assertThat(eventCaptor.getAllValues())
+                .extracting(DocumentApprovalEvent::getEventType, DocumentApprovalEvent::getCycleNumber,
+                        DocumentApprovalEvent::getComment)
+                .containsExactly(
+                        tuple(DocumentApprovalEventType.METADATA_CHANGED, 1, VALID_REASON),
+                        tuple(DocumentApprovalEventType.METADATA_CHANGED, 1, secondReason));
+        verify(activityLogService, times(2)).record(eq(ActivityAction.EDIT_DOC), eq(AUDIT), eq(48L), anyString());
+    }
+
+    @Test
+    void updateMetadata_propagatesFailure_whenApprovalEventSaveFails() {
+        User admin = TestFixtures.userAdmin(ACTOR_ID);
+        Document doc = TestFixtures.documentApproved(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        stubEditContext(doc, admin);
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(documentApprovalEventRepository.save(any(DocumentApprovalEvent.class)))
+                .thenThrow(new DataIntegrityViolationException("fallo"));
+
+        assertThatThrownBy(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L, VALID_REASON), AUDIT))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        verify(activityLogService, never()).record(any(), any(), any(), any());
+    }
+
+    @Test
+    void updateMetadata_updatesDraft_whenAuthorEditorAndNoReason() {
+        User author = TestFixtures.userEditor(AUTHOR_ID);
+        Document doc = TestFixtures.documentDraft(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"), author);
+        stubEditContext(doc, author);
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateDocumentMetadataResponseDto response = documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L), AUTHOR_AUDIT);
+
+        assertThat(response.workflowStatus()).isEqualTo("DRAFT");
+        assertThat(doc.getTitle()).isEqualTo("Acta Consejo Directivo Marzo 2026 - Revisado");
+        verify(documentApprovalEventRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentWorkflowStatus.class, names = {"DRAFT", "NOT_REQUIRED"})
+    void updateMetadata_ignoresReason_whenDraftOrNotRequired(DocumentWorkflowStatus workflowStatus) {
+        User author = TestFixtures.userEditor(AUTHOR_ID);
+        Document doc = TestFixtures.documentActive(48L, TestFixtures.categoryActive(1L, "Actas"), author);
+        doc.setWorkflowStatus(workflowStatus);
+        stubEditContext(doc, author);
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        documentCommandService.updateMetadata(48L, TestFixtures.updateDocumentMetadataRequest(1L, "x"), AUTHOR_AUDIT);
+
+        ArgumentCaptor<String> detailCaptor = ArgumentCaptor.forClass(String.class);
+        verify(activityLogService).record(eq(ActivityAction.EDIT_DOC), eq(AUTHOR_AUDIT), eq(48L), detailCaptor.capture());
+        assertThat(detailCaptor.getValue()).startsWith("Campos modificados: ").doesNotContain("motivo");
+        verify(documentApprovalEventRepository, never()).save(any());
+    }
+
+    @Test
+    void updateMetadata_throwsForbidden_whenForeignEditorEditsDraft() {
+        User foreignEditor = TestFixtures.userEditor(50L);
+        Document doc = TestFixtures.documentDraft(48L, TestFixtures.categoryRequiringApproval(1L, "Actas"),
+                TestFixtures.userEditor(AUTHOR_ID));
+        String originalTitle = doc.getTitle();
+        stubEditContext(doc, foreignEditor);
+
+        assertThatThrownBy(() -> documentCommandService.updateMetadata(
+                48L, TestFixtures.updateDocumentMetadataRequest(1L), new AuditContext(50L, "127.0.0.1")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("document.edit.forbidden");
+
+        assertNoEditEffects(doc, originalTitle);
     }
 }

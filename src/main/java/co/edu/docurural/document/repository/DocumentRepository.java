@@ -4,12 +4,14 @@ import co.edu.docurural.document.entity.Document;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
 import co.edu.docurural.shared.enums.SensitivityLevel;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -24,6 +26,14 @@ public interface DocumentRepository extends JpaRepository<Document, Long>, JpaSp
 
     @EntityGraph(attributePaths = {"category", "uploadedBy"})
     Optional<Document> findByIdAndStatus(Long id, DocumentStatus status);
+
+    /**
+     * Bloquea la fila (SELECT … FOR UPDATE) para serializar las transiciones del flujo: de dos
+     * envíos concurrentes solo uno ve DRAFT (HU-35 FR-005). Sin {@code @EntityGraph}: el bloqueo
+     * no debe extenderse a categorías ni usuarios.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Document> findForUpdateByIdAndStatus(Long id, DocumentStatus status);
 
     @EntityGraph(attributePaths = {"category", "uploadedBy"})
     Page<Document> findByStatus(DocumentStatus status, Pageable pageable);

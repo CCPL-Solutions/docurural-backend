@@ -12,10 +12,13 @@ import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.document.mapper.DocumentMapper;
+import co.edu.docurural.document.repository.DocumentApprovalEventRepository;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.storage.FileStorageService;
 import co.edu.docurural.document.storage.StoredFile;
@@ -23,7 +26,10 @@ import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
+import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.shared.exception.FieldValidationException;
 import co.edu.docurural.shared.exception.ResourceNotFoundException;
+import co.edu.docurural.shared.util.FieldChange;
 import co.edu.docurural.shared.util.FieldUpdater;
 import co.edu.docurural.shared.util.FileNameSanitizer;
 import co.edu.docurural.shared.util.MessageResolver;
@@ -43,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -52,6 +59,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class DocumentCommandServiceImpl implements DocumentCommandService {
+
+    private static final int MIN_CHANGE_REASON_LENGTH = 10;
+    /** Nombre del campo del request en {@code fieldErrors} (HU-40). */
+    private static final String CHANGE_REASON_FIELD = "changeReason";
+    private static final String SENSITIVITY_FIELD = "sensitivityLevel";
 
     private final DocumentRepository documentRepository;
     private final CategoryRepository categoryRepository;
@@ -64,6 +76,7 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
     private final DocumentMapper documentMapper;
     private final SensitivityPolicy sensitivityPolicy;
     private final CategoryQueryService categoryQueryService;
+    private final DocumentApprovalEventRepository documentApprovalEventRepository;
 
     @Override
     @Transactional
@@ -100,9 +113,7 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
     public UpdateDocumentMetadataResponseDto updateMetadata(Long id, UpdateDocumentMetadataRequestDto request, AuditContext audit) {
         Long actorId = requireActorUserId(audit);
 
-        Document document = documentRepository.findByIdAndStatus(id, DocumentStatus.ACTIVE)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        messageResolver.get("document.not-found", id)));
+        Document document = findActiveForUpdate(id);
 
         Category category = categoryRepository.findById(request.categoryId())
                 .filter(c -> c.getStatus() == CategoryStatus.ACTIVE)
@@ -113,30 +124,27 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         messageResolver.get("user.not-found", actorId)));
 
-        boolean canEditAny = actor.getRole() == UserRole.ADMIN;
-        boolean canEditOwn = actor.getRole() == UserRole.EDITOR
-                && actorId.equals(document.getUploadedBy().getId());
-        if (!canEditAny && !canEditOwn) {
-            throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
-                    messageResolver.get("document.edit.forbidden"));
-        }
+        assertCanEditMetadata(document, actor);
+        Optional<String> changeReason = requireChangeReasonIfApproved(document, request.changeReason());
 
         sensitivityPolicy.validateRequestedLevel(request.sensitivityLevel(), category.getDefaultSensitivityLevel());
         sensitivityPolicy.validateRolePermission(actor.getRole(), request.sensitivityLevel());
 
-        List<String> modifiedFields = applyMetadataUpdates(document, request, category);
-        if (modifiedFields.isEmpty()) {
+        List<FieldChange> changes = applyMetadataUpdates(document, request, category);
+        if (changes.isEmpty()) {
             log.info("Edición de metadatos sin cambios: documentId={} requestedBy={}", id, actorId);
             return documentMapper.toUpdateMetadataResponse(
                     document, messageResolver.get("document.updated.no-changes"));
         }
 
         Document updated = documentRepository.save(document);
+        // El evento va antes que la bitácora (REQUIRES_NEW): si falla, no queda un EDIT_DOC de una edición revertida.
+        changeReason.ifPresent(reason -> recordMetadataChangedEvent(updated, reason, actorId));
         activityLogService.record(ActivityAction.EDIT_DOC, audit, updated.getId(),
-                "Campos modificados: " + modifiedFields);
+                editDetail(changes, changeReason));
 
         log.info("Metadatos actualizados: documentId={} modifiedFields={} requestedBy={}",
-                updated.getId(), modifiedFields, actorId);
+                updated.getId(), changes.stream().map(FieldChange::field).toList(), actorId);
 
         return documentMapper.toUpdateMetadataResponse(updated, messageResolver.get("document.updated.success"));
     }
@@ -146,9 +154,12 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
     public DeleteDocumentResponseDto deleteLogical(Long id, AuditContext audit) {
         Long actorId = requireActorUserId(audit);
 
-        Document document = documentRepository.findByIdAndStatus(id, DocumentStatus.ACTIVE)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        messageResolver.get("document.not-found", id)));
+        Document document = findActiveForUpdate(id);
+
+        // Los documentos oficiales del trámite no se eliminan sin valoración documental (HU-40, D-10).
+        if (!document.isDeletable()) {
+            throw new ConflictException(messageResolver.get("document.delete.not-allowed"));
+        }
 
         document.markAsDeleted();
         Document deleted = documentRepository.save(document);
@@ -191,10 +202,84 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
         return saved;
     }
 
-    private List<String> applyMetadataUpdates(Document document,
-                                              UpdateDocumentMetadataRequestDto request,
-                                              Category category) {
-        List<String> modifiedFields = new ArrayList<>(
+    /**
+     * Regla de HU-13 (ADMIN, o EDITOR autor) y, después, el bloqueo por estado del flujo (HU-40). El
+     * permiso va primero para no revelar el estado a quien no puede editar.
+     */
+    private void assertCanEditMetadata(Document document, User actor) {
+        boolean canEditAny = actor.getRole() == UserRole.ADMIN;
+        boolean canEditOwn = actor.getRole() == UserRole.EDITOR
+                && actor.getId().equals(document.getUploadedBy().getId());
+        if (!canEditAny && !canEditOwn) {
+            throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                    messageResolver.get("document.edit.forbidden"));
+        }
+        if (document.isMetadataLockedFor(actor.getRole())) {
+            throw new ConflictException(messageResolver.get(lockedMessageKey(document.getWorkflowStatus())));
+        }
+    }
+
+    private static String lockedMessageKey(DocumentWorkflowStatus status) {
+        return switch (status) {
+            case IN_REVIEW -> "document.edit.locked.in-review";
+            case APPROVED -> "document.edit.locked.approved";
+            case ARCHIVED -> "document.edit.locked.archived";
+            default -> throw new IllegalStateException("Estado sin bloqueo de edición: " + status);
+        };
+    }
+
+    /**
+     * Motivo del cambio sin espacios externos, obligatorio solo en documentos aprobados (HU-40). En los
+     * demás estados se ignora y el resultado es vacío.
+     */
+    private Optional<String> requireChangeReasonIfApproved(Document document, String rawReason) {
+        if (!document.requiresChangeReason()) {
+            return Optional.empty();
+        }
+        if (rawReason == null || rawReason.isBlank()) {
+            throw new FieldValidationException(CHANGE_REASON_FIELD,
+                    messageResolver.get("document.change-reason.required"));
+        }
+        String reason = rawReason.strip();
+        if (reason.length() < MIN_CHANGE_REASON_LENGTH) {
+            throw new FieldValidationException(CHANGE_REASON_FIELD,
+                    messageResolver.get("document.change-reason.min", MIN_CHANGE_REASON_LENGTH));
+        }
+        return Optional.of(reason);
+    }
+
+    /** Evento del historial en la misma transacción que la edición: si falla, la edición se revierte. */
+    private void recordMetadataChangedEvent(Document document, String reason, Long actorId) {
+        documentApprovalEventRepository.save(DocumentApprovalEvent.builder()
+                .documentId(document.getId())
+                .cycleNumber(document.getCycleNumber())
+                .eventType(DocumentApprovalEventType.METADATA_CHANGED)
+                .userId(actorId)
+                .comment(reason)
+                .build());
+    }
+
+    /**
+     * Detalle de EDIT_DOC. Con motivo (documento aprobado): valores anterior y nuevo de cada campo
+     * (HU-40 criterio 6). Sin motivo: el formato del MVP, que solo detalla la transición de sensibilidad.
+     */
+    private static String editDetail(List<FieldChange> changes, Optional<String> changeReason) {
+        return changeReason
+                .map(reason -> "motivo: " + reason + "; campos: "
+                        + changes.stream().map(FieldChange::describe).collect(Collectors.joining(", ")))
+                .orElseGet(() -> "Campos modificados: " + legacyFieldNames(changes));
+    }
+
+    private static List<String> legacyFieldNames(List<FieldChange> changes) {
+        return changes.stream()
+                .map(change -> SENSITIVITY_FIELD.equals(change.field()) ? change.describe() : change.field())
+                .toList();
+    }
+
+    private List<FieldChange> applyMetadataUpdates(Document document,
+                                                   UpdateDocumentMetadataRequestDto request,
+                                                   Category category) {
+        List<FieldChange> changes = new ArrayList<>(
                 FieldUpdater.of(document)
                         .setIfChanged("title", request.title(), document::getTitle, document::setTitle)
                         .setIfChanged("responsibleArea", request.responsibleArea(),
@@ -203,20 +288,21 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
                                 document::getDocumentDate, document::setDocumentDate)
                         .setIfPresent("description", request.description(),
                                 document::getDescription, document::setDescription)
-                        .changedFields());
+                        .changes());
 
-        if (!category.getId().equals(document.getCategory().getId())) {
+        Long previousCategoryId = document.getCategory().getId();
+        if (!category.getId().equals(previousCategoryId)) {
             document.setCategory(category);
-            modifiedFields.add("categoryId");
+            changes.add(new FieldChange("categoryId", previousCategoryId, category.getId()));
         }
 
         SensitivityLevel previousLevel = document.getSensitivityLevel();
         if (previousLevel != request.sensitivityLevel()) {
             document.setSensitivityLevel(request.sensitivityLevel());
-            modifiedFields.add("sensitivityLevel: " + previousLevel + " → " + request.sensitivityLevel());
+            changes.add(new FieldChange(SENSITIVITY_FIELD, previousLevel, request.sensitivityLevel()));
         }
 
-        return modifiedFields;
+        return changes;
     }
 
     private Document processSingleFile(MultipartFile file, String title, Category category,
@@ -305,6 +391,16 @@ public class DocumentCommandServiceImpl implements DocumentCommandService {
         log.info("Documentos reclasificados por cambio de categoría: categoryId={} newLevel={} count={}",
                 categoryId, newLevel, updated);
         return updated;
+    }
+
+    /**
+     * Mismo bloqueo de fila que las transiciones del flujo: la edición o eliminación se evalúa
+     * contra el estado final (HU-40 FR-013).
+     */
+    private Document findActiveForUpdate(Long id) {
+        return documentRepository.findForUpdateByIdAndStatus(id, DocumentStatus.ACTIVE)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        messageResolver.get("document.not-found", id)));
     }
 
     private static Long requireActorUserId(AuditContext audit) {

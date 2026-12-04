@@ -3,8 +3,12 @@ package co.edu.docurural.document.service;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
 import co.edu.docurural.document.enums.DocumentStatus;
+import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.document.mapper.DocumentMapper;
+import co.edu.docurural.document.repository.DocumentApprovalEventRepository;
 import co.edu.docurural.document.repository.DocumentRepository;
 import co.edu.docurural.document.repository.DocumentSpecifications;
 import co.edu.docurural.document.repository.projection.CategoryDocumentCount;
@@ -39,6 +43,7 @@ public class DocumentQueryServiceImpl implements DocumentQueryService {
     private final DocumentMapper documentMapper;
     private final DocumentAccessValidator documentAccessValidator;
     private final DocumentViewerResolver documentViewerResolver;
+    private final DocumentApprovalEventRepository documentApprovalEventRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -49,7 +54,22 @@ public class DocumentQueryServiceImpl implements DocumentQueryService {
 
         documentAccessValidator.validateAccess(document, audit);
 
-        return documentMapper.toDetailResponse(document);
+        // Después del control de acceso: si no puede ver el documento, el 403 y su ACCESS_DENIED
+        // ocurren antes y el indicador no se calcula.
+        boolean canApprove = documentViewerResolver.current().canResolveReviewOf(document);
+
+        return documentMapper.toDetailResponse(document, currentSubmissionDate(document), canApprove);
+    }
+
+    /** Fecha del envío del ciclo en curso; solo existe mientras el documento está En revisión (HU-35). */
+    private LocalDateTime currentSubmissionDate(Document document) {
+        if (document.getWorkflowStatus() != DocumentWorkflowStatus.IN_REVIEW) {
+            return null;
+        }
+        return documentApprovalEventRepository.findFirstByDocumentIdAndCycleNumberAndEventType(
+                        document.getId(), document.getCycleNumber(), DocumentApprovalEventType.SUBMITTED)
+                .map(DocumentApprovalEvent::getCreatedAt)
+                .orElse(null);
     }
 
     @Override

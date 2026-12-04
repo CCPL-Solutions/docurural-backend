@@ -122,22 +122,39 @@ public abstract class DocumentMapper {
 
 | Interfaz                 | Responsabilidad                                                                                          |
 |--------------------------|----------------------------------------------------------------------------------------------------------|
-| `DocumentCommandService` | Escritura: upload, updateMetadata, deleteLogical, uploadSingleForBatch, raiseSensitivityForCategory      |
+| `DocumentCommandService` | Escritura: upload, updateMetadata, deleteLogical, uploadSingleForBatch, raiseSensitivityForCategory. `updateMetadata` y `deleteLogical` bloquean la fila (`findForUpdateByIdAndStatus`) y aplican las reglas por estado de HU-40 |
 | `DocumentQueryService`   | Lectura por ID (`findDetailById`), conteos por categoría y datos visibles para el dashboard (`countVisible*`, `findRecentVisible`) |
 | `DocumentSearchService`  | Búsqueda con JPA Specification + filtros paginados (`DocumentSearchFiltersDto`, `DocumentPageRequestDto`); opciones del panel de filtros |
 | `DocumentContentService` | Servicio de archivo: `openForView` / `openForDownload` con `Content-Disposition`                         |
 | `DocumentBatchService`   | Carga por lote (hasta 5 archivos)                                                                        |
+| `DocumentWorkflowService` | Transiciones del flujo de aprobación: `submitForReview` (HU-35), `approve` (HU-37) y `returnToAuthor` (HU-38); archive llegará con HU-39. Bloquea la fila (`findForUpdateByIdAndStatus`) y registra cada paso en `document_approval_events` |
 
 `DocumentHashService` (cálculo del SHA-256 de integridad) es un servicio de apoyo interno, fuera del reparto
 CQRS.
 
 La visibilidad de documentos (sensibilidad de HU-29 + estado del flujo de HU-42) vive en un único lugar:
 `DocumentViewer` decide y `DocumentSpecifications.visibleTo(viewer)` lo traduce a SQL. `DocumentViewerResolver` arma el
-visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (solo para EDITOR). El listado, la
+visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (ADMIN y EDITOR). El listado, la
 búsqueda, el dashboard y `DocumentAccessValidator` usan esa misma regla; no se debe duplicar en otro servicio.
+
+Las restricciones de edición y eliminación por estado del flujo (HU-40) viven solo en los predicados de `Document`
+(`isMetadataLockedFor(role)`, `requiresChangeReason()`, `isDeletable()`); `DocumentCommandServiceImpl` los aplica después
+de la regla de HU-13 (403 antes que 409) y no se deben duplicar en otro sitio. Corregir un documento aprobado exige
+`changeReason` e inserta `METADATA_CHANGED` en la misma transacción, antes de registrar `EDIT_DOC`.
 
 El estado inicial del flujo de aprobación (`DocumentWorkflowStatus`) lo fija `DocumentCommandService` en cada carga
 consultando `CategoryQueryService.requiresApproval` (HU-33); ninguna otra operación lo recalcula.
+
+Las transiciones posteriores las ejecuta `DocumentWorkflowService`, con las reglas de estado en métodos de dominio de
+`Document` (`submitForReview`, `approve`, `returnToAuthor`). Los eventos del flujo (`DocumentApprovalEvent`) son solo de adición, guardan `userId`
+como `Long` (sin `@ManyToOne`, para no depender del módulo `user`) y se insertan en la misma transacción que la
+transición, no con `REQUIRES_NEW`: no son auditoría accesoria.
+
+`DocumentViewer.canResolveReviewOf(document)` es la regla de "puede aprobar o devolver" que expone la ficha
+(`canApprove`). Se construye con `isAuthorOf`, `activeApprover`, `canSeeSensitivity` y `Document.isInReview()`, las
+mismas piezas que comprueban `approve` y `returnToAuthor` (cada una con su mensaje propio). No dupliques esas
+condiciones en otro sitio; `DocumentWorkflowServiceTest` vigila con una matriz que el indicador y las transiciones no
+divergen.
 
 ## Módulo `category` — lectura para otros módulos
 
@@ -196,8 +213,11 @@ void create_persistsAndLogs_whenNameIsUnique()
 
 **Fixtures** — usar siempre los builders de `src/test/java/co/edu/docurural/support/TestFixtures.java`
 (`userAdmin(id)`, `userEditor(id)`, `userReader(id)`, `userApprover(id)`, `categoryActive(id, name)`,
-`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
-`viewerAdmin/Editor/Approver/Reader(id)`).
+`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `updateDocumentMetadataRequest(categoryId[, changeReason])`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
+`documentDraftInCycle(id, category, author, cycle)`, `documentInReviewInCycle(id, category, author, cycle)`,
+`documentInReviewWithSensitivity(id, category, author, level)`,
+`submitDocumentRequest(note)`, `approveDocumentRequest(comment)`, `returnDocumentRequest(comment)`, `viewerAdminApprover(id)`,
+`approvalEventSubmitted(id, documentId, cycle, userId)`, `viewerAdmin/Editor/Approver/Reader(id)`).
 
 **JaCoCo** — excluidas del umbral (configurado en `pom.xml`): `**/dto/**`, `**/entity/**`,
 `**/enums/**`, `**/repository/projection/**`, `DocururalBackendApplication`.

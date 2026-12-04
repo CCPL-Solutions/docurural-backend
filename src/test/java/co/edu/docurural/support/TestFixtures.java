@@ -6,9 +6,14 @@ import co.edu.docurural.category.dto.UpdateCategoryRequestDto;
 import co.edu.docurural.category.dto.UpdateCategoryStatusRequestDto;
 import co.edu.docurural.category.entity.Category;
 import co.edu.docurural.category.enums.CategoryStatus;
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
+import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UploadDocumentRequestDto;
 import co.edu.docurural.document.entity.Document;
+import co.edu.docurural.document.entity.DocumentApprovalEvent;
+import co.edu.docurural.document.enums.DocumentApprovalEventType;
 import co.edu.docurural.document.enums.DocumentFormat;
 import co.edu.docurural.document.enums.DocumentStatus;
 import co.edu.docurural.document.enums.DocumentWorkflowStatus;
@@ -256,7 +261,21 @@ public final class TestFixtures {
                 "Rectoría",
                 LocalDate.of(2026, 3, 15),
                 "Versión corregida del acta",
-                SensitivityLevel.INTERNAL);
+                SensitivityLevel.INTERNAL,
+                null);
+    }
+
+    /** Edición de metadatos con motivo del cambio, obligatorio en documentos aprobados (HU-40). */
+    public static UpdateDocumentMetadataRequestDto updateDocumentMetadataRequest(Long categoryId,
+                                                                                  String changeReason) {
+        return new UpdateDocumentMetadataRequestDto(
+                "Acta Consejo Directivo Marzo 2026 - Revisado",
+                categoryId,
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "Versión corregida del acta",
+                SensitivityLevel.INTERNAL,
+                changeReason);
     }
 
     public static UpdateDocumentMetadataRequestDto updateDocumentMetadataRequest(Long categoryId,
@@ -267,7 +286,8 @@ public final class TestFixtures {
                 "Rectoría",
                 LocalDate.of(2026, 3, 15),
                 "Versión corregida del acta",
-                sensitivityLevel);
+                sensitivityLevel,
+                null);
     }
 
     public static Document documentActive(Long id, Category category, User uploadedBy) {
@@ -327,11 +347,54 @@ public final class TestFixtures {
         return documentWithWorkflow(id, category, uploadedBy, DocumentWorkflowStatus.ARCHIVED);
     }
 
+    /** Documento En revisión con la sensibilidad indicada (HU-29 + HU-37). */
+    public static Document documentInReviewWithSensitivity(Long id, Category category, User uploadedBy,
+                                                           SensitivityLevel sensitivityLevel) {
+        Document document = documentActive(id, category, uploadedBy, sensitivityLevel);
+        document.setWorkflowStatus(DocumentWorkflowStatus.IN_REVIEW);
+        return document;
+    }
+
     private static Document documentWithWorkflow(Long id, Category category, User uploadedBy,
                                                  DocumentWorkflowStatus workflowStatus) {
         Document document = documentActive(id, category, uploadedBy);
         document.setWorkflowStatus(workflowStatus);
         return document;
+    }
+
+    public static Document documentDraftInCycle(Long id, Category category, User uploadedBy, int cycleNumber) {
+        Document document = documentDraft(id, category, uploadedBy);
+        document.setCycleNumber(cycleNumber);
+        return document;
+    }
+
+    public static SubmitDocumentRequestDto submitDocumentRequest(String note) {
+        return new SubmitDocumentRequestDto(note);
+    }
+
+    public static Document documentInReviewInCycle(Long id, Category category, User uploadedBy, int cycleNumber) {
+        Document document = documentInReview(id, category, uploadedBy);
+        document.setCycleNumber(cycleNumber);
+        return document;
+    }
+
+    public static ApproveDocumentRequestDto approveDocumentRequest(String comment) {
+        return new ApproveDocumentRequestDto(comment);
+    }
+
+    public static ReturnDocumentRequestDto returnDocumentRequest(String comment) {
+        return new ReturnDocumentRequestDto(comment);
+    }
+
+    public static DocumentApprovalEvent approvalEventSubmitted(Long id, Long documentId, int cycleNumber, Long userId) {
+        return DocumentApprovalEvent.builder()
+                .id(id)
+                .documentId(documentId)
+                .cycleNumber(cycleNumber)
+                .eventType(DocumentApprovalEventType.SUBMITTED)
+                .userId(userId)
+                .createdAt(FIXED_CREATED_AT)
+                .build();
     }
 
     public static DocumentViewer viewerAdmin(Long id) {
@@ -344,6 +407,10 @@ public final class TestFixtures {
 
     public static DocumentViewer viewerApprover(Long id) {
         return new DocumentViewer(id, UserRole.EDITOR, true);
+    }
+
+    public static DocumentViewer viewerAdminApprover(Long id) {
+        return new DocumentViewer(id, UserRole.ADMIN, true);
     }
 
     public static DocumentViewer viewerReader(Long id) {

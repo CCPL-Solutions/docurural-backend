@@ -7,8 +7,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Acumula actualizaciones de campo sobre una entidad y registra los nombres de los
- * campos que efectivamente cambiaron. Evita duplicar el patrón
+ * Acumula actualizaciones de campo sobre una entidad y registra los campos que efectivamente
+ * cambiaron, con su valor anterior y el nuevo. Evita duplicar el patrón
  * {@code if (!newValue.equals(current)) { setter.accept(newValue); list.add(name); }}
  * en múltiples services.
  *
@@ -19,11 +19,13 @@ import java.util.function.Supplier;
  *     .setIfPresent("description", request.description(), entity::getDescription, entity::setDescription)
  *     .changedFields();
  * </pre>
+ *
+ * <p>{@link #changes()} devuelve además el valor anterior y el nuevo de cada campo (HU-40).
  */
 public final class FieldUpdater<T> {
 
     private final T target;
-    private final List<String> changedFields = new ArrayList<>();
+    private final List<FieldChange> changes = new ArrayList<>();
 
     private FieldUpdater(T target) {
         this.target = target;
@@ -39,9 +41,10 @@ public final class FieldUpdater<T> {
      */
     public <V> FieldUpdater<T> setIfChanged(String fieldName, V newValue,
                                              Supplier<V> getter, Consumer<V> setter) {
-        if (!Objects.equals(newValue, getter.get())) {
+        V previous = getter.get();
+        if (!Objects.equals(newValue, previous)) {
             setter.accept(newValue);
-            changedFields.add(fieldName);
+            changes.add(new FieldChange(fieldName, previous, newValue));
         }
         return this;
     }
@@ -52,15 +55,19 @@ public final class FieldUpdater<T> {
      */
     public <V> FieldUpdater<T> setIfPresent(String fieldName, V newValue,
                                              Supplier<V> getter, Consumer<V> setter) {
-        if (newValue != null && !Objects.equals(newValue, getter.get())) {
-            setter.accept(newValue);
-            changedFields.add(fieldName);
+        if (newValue == null) {
+            return this;
         }
-        return this;
+        return setIfChanged(fieldName, newValue, getter, setter);
     }
 
-    /** Devuelve una copia inmutable de los campos modificados. */
+    /** Devuelve una copia inmutable de los nombres de los campos modificados, en orden. */
     public List<String> changedFields() {
-        return List.copyOf(changedFields);
+        return changes.stream().map(FieldChange::field).toList();
+    }
+
+    /** Devuelve una copia inmutable de los cambios, con valor anterior y nuevo, en orden. */
+    public List<FieldChange> changes() {
+        return List.copyOf(changes);
     }
 }

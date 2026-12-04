@@ -63,12 +63,15 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN), `workflowStatus`. Solo lista los documentos visibles para el usuario (HU-42). `size` máx. 50. |
 | `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas, estados del flujo visibles (`workflowStatuses`) y (solo ADMIN) usuarios activos.                                       |
 | `GET`    | `/documents/{id}`               | `ADMIN`, `EDITOR`, `READER`      | Ficha completa de metadatos de un documento activo, incluyendo `fileHash` SHA-256 cuando esté disponible.                                         |
-| `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`). `EDITOR` solo edita documentos propios.                   |
-| `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Registra la acción `DELETE_DOC`.                                                              |
+| `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`, `sensitivityLevel`). `EDITOR` solo edita documentos propios. Restringido por estado del flujo y con `changeReason` en documentos `APPROVED` (HU-40). |
+| `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Solo en `DRAFT` o `NOT_REQUIRED` (HU-40). Registra la acción `DELETE_DOC`.                       |
 | `GET`    | `/documents/{id}/view`          | `ADMIN`, `EDITOR`, `READER`      | Stream del archivo. PDF/JPG/PNG → `inline`; DOCX/XLSX → `attachment`. Registra la acción `VIEW`.                                                        |
 | `GET`    | `/documents/{id}/download`      | `ADMIN`, `EDITOR`, `READER`      | Descarga el archivo con `Content-Disposition: attachment` y nombre original. Registra la acción `DOWNLOAD`.                                                |
 | `POST`   | `/documents`                     | `ADMIN`, `EDITOR`                | Carga un documento (`multipart/form-data`, part `file`) con sus metadatos. Máximo 10 MB.                                                                     |
 | `POST`   | `/documents/batch`               | `ADMIN`, `EDITOR`                | Carga hasta 5 documentos simultáneamente (part `files`) con metadatos comunes. Devuelve un resultado por archivo.                                              |
+| `POST`   | `/documents/{id}/submit`         | `ADMIN`, `EDITOR` (autor)        | Envía a revisión un documento en `DRAFT` (HU-35). Cuerpo JSON opcional `{ "note": "..." }` (máx. 500). Registra el evento `SUBMITTED` y la acción `SUBMIT_DOC`. |
+| `POST`   | `/documents/{id}/approve`        | `ADMIN`, `EDITOR` (aprobador)    | Aprueba un documento en `IN_REVIEW` (HU-37, visto bueno digital). Cuerpo JSON opcional `{ "comment": "..." }` (máx. 1000). Registra el evento `APPROVED` con la huella SHA-256 y la acción `APPROVE_DOC`. |
+| `POST`   | `/documents/{id}/return`         | `ADMIN`, `EDITOR` (aprobador)    | Devuelve al autor un documento en `IN_REVIEW` (HU-38). Cuerpo JSON obligatorio `{ "comment": "..." }` (10 a 1000). Registra el evento `RETURNED` y la acción `RETURN_DOC`. |
 
 > Los endpoints `/view` y `/download` añaden los headers `X-File-Name` y `X-File-Size` en la respuesta.
 
@@ -91,6 +94,75 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
   - `GET /documents/{id}`, `/view` y `/download` de un documento que el usuario no puede ver por su estado responden
     `403` ("No tiene permisos para acceder a este documento") y registran `ACCESS_DENIED` con
     `document_id: X, workflow_status: Y, user_role: Z`.
+- **Envío a revisión** (HU-35): `POST /documents/{id}/submit` pasa el documento de `DRAFT` a `IN_REVIEW` y abre el
+  ciclo siguiente (el primer envío abre el ciclo 1). Solo lo envía su autor o un ADMIN; el permiso de aprobar no
+  autoriza a enviar documentos ajenos. El cuerpo puede omitirse; una nota vacía se guarda como ausente.
+  - `200`: `{ "id", "workflowStatus": "IN_REVIEW", "cycleNumber", "submittedAt", "message": "Documento enviado a revisión" }`.
+  - `400`: la nota supera 500 caracteres.
+  - `403`: READER; documento no visible para el usuario (registra `ACCESS_DENIED`); EDITOR que no es el autor
+    ("No tiene permisos para enviar este documento").
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `DRAFT`, incluido el envío concurrente que llega segundo ("El documento ya no
+    está en borrador. Actualice la pantalla").
+  - `GET /documents/{id}` añade `submittedAt`: la fecha del envío del ciclo en curso si el documento está
+    `IN_REVIEW`; `null` en cualquier otro estado.
+- **Aprobación — visto bueno digital** (HU-37): `POST /documents/{id}/approve` pasa el documento de `IN_REVIEW` a
+  `APPROVED` sin cambiar el ciclo. Solo aprueba un usuario activo con `canApprove` (leído de la base en cada
+  solicitud, también para ADMIN) que no sea el autor; un documento `RESTRICTED`/`CONFIDENTIAL` solo lo aprueba un
+  ADMIN aprobador. El evento `APPROVED` guarda el comentario y la huella SHA-256 vigente (`file_hash_at_event`).
+  El cuerpo puede omitirse; un comentario vacío se guarda como ausente.
+  - `200`: `{ "id", "workflowStatus": "APPROVED", "cycleNumber", "approvedBy", "approvedAt", "comment", "fileHash",
+    "fileHashNote", "message": "Documento aprobado" }`. Sin huella: `fileHash: null` y
+    `fileHashNote: "Sin hash disponible"`.
+  - `400`: el comentario supera 1000 caracteres.
+  - `403`: READER; documento no visible para el usuario (registra `ACCESS_DENIED`); sin permiso de aprobar vigente
+    ("No tiene permisos para aprobar documentos"); el usuario es el autor ("No puede aprobar un documento que usted
+    mismo cargó").
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación concurrente que llega segunda ("El documento
+    ya fue procesado por otro usuario. Actualice la pantalla").
+- **Devolución con observaciones** (HU-38): `POST /documents/{id}/return` pasa el documento de `IN_REVIEW` a `DRAFT`
+  sin cambiar el ciclo (el siguiente envío abre el ciclo N+1). Exige las mismas condiciones que la aprobación y usa
+  los mismos mensajes `403`/`409`. El evento `RETURNED` guarda las observaciones sin espacios externos.
+  - Cuerpo obligatorio: `{ "comment": "..." }`, de 10 a 1000 caracteres medidos sin espacios al inicio y al final.
+  - `200`: `{ "id", "workflowStatus": "DRAFT", "cycleNumber", "returnedBy", "returnedAt", "comment",
+    "message": "Documento devuelto al autor con sus observaciones" }`.
+  - `400`: sin cuerpo; `fieldErrors.comment` con "Debe indicar el motivo de la devolución" (ausente o en blanco),
+    "Las observaciones deben tener al menos 10 caracteres" o "Las observaciones no pueden exceder 1000 caracteres".
+  - `403`: READER; documento no visible (registra `ACCESS_DENIED`); sin permiso de aprobar vigente; el usuario es el
+    autor.
+  - `404`: documento inexistente o eliminado.
+  - `409`: el documento no está en `IN_REVIEW`, incluida la aprobación o devolución concurrente que llega segunda.
+- **Indicador `canApprove` en la ficha** (ajuste de HU-37/HU-38, criterio 1): `GET /documents/{id}` añade
+  `canApprove` (boolean, siempre presente). Es `true` solo si el documento está `IN_REVIEW`, el usuario es un
+  aprobador activo (ADMIN o EDITOR con `canApprove`, leído de la base en cada consulta, no del JWT) que no lo cargó
+  y, si el documento es `RESTRICTED`/`CONFIDENTIAL`, es ADMIN; sale de las mismas reglas que `POST /approve` y
+  `POST /return`. El cliente lo usa para mostrar los botones "Aprobar" y "Devolver con observaciones"; el backend
+  sigue validando cada acción (`409` si otro aprobador se adelantó). Calcularlo no registra nada en la bitácora y
+  no cambia el acceso a la ficha. No aparece en el listado, la búsqueda ni el dashboard.
+- **Restricciones de edición y eliminación por estado** (HU-40): `PUT /documents/{id}` y `DELETE /documents/{id}`
+  bloquean la fila del documento igual que las transiciones del flujo.
+
+  | Estado | Editar metadatos | Eliminar (ADMIN) |
+  |--------|------------------|------------------|
+  | `NOT_REQUIRED`, `DRAFT` | Regla de HU-13 (ADMIN, o EDITOR autor) | Sí |
+  | `IN_REVIEW` | Nadie, ni el ADMIN | No |
+  | `APPROVED` | Solo ADMIN, con `changeReason` | No |
+  | `ARCHIVED` | Nadie, ni el ADMIN | No |
+
+  - Cuerpo de `PUT`: campo opcional `changeReason` (en la HU, `change_reason`), máx. 500 caracteres en cualquier
+    estado. Obligatorio, con mínimo 10 caracteres sin espacios externos, si el documento está `APPROVED`; se ignora en
+    los demás estados.
+  - `400`: siempre en `fieldErrors.changeReason`: "El motivo del cambio no puede exceder 500 caracteres" y, en
+    `APPROVED`, "Debe indicar el motivo del cambio" o "El motivo del cambio debe tener al menos 10 caracteres".
+  - `403`: el permiso de HU-13 se evalúa antes que el estado ("No tiene permisos para editar este documento").
+  - `409` en `PUT`: "El documento está en revisión y no puede modificarse", "El documento está aprobado y no puede
+    modificarse" (no ADMIN) o "El documento está archivado y no puede modificarse".
+  - `409` en `DELETE`: "Solo se pueden eliminar documentos en borrador o sin flujo de aprobación".
+  - Una corrección con cambios de un documento `APPROVED` registra `EDIT_DOC` con
+    `motivo: <texto>; campos: <campo>: <anterior> → <nuevo>, …` y el evento `METADATA_CHANGED` (ciclo vigente, motivo
+    como comentario), sin cambiar el estado, el archivo ni su huella. Sin cambios, responde "No se detectaron
+    cambios…" sin registrar nada.
 
 ## Dashboard
 

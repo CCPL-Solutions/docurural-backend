@@ -63,7 +63,7 @@ INTERNAL < RESTRICTED < CONFIDENTIAL
 La regla vive en `DocumentViewer` y se aplica con `DocumentSpecifications.visibleTo` en el listado, la búsqueda y el
 dashboard, y con `DocumentAccessValidator` en el acceso directo (ficha, `/view`, `/download`). La sensibilidad se
 evalúa primero (HU-29 prevalece). `DocumentViewerResolver` arma el visor en cada solicitud y consulta `can_approve`
-en la base solo para `EDITOR`.
+en la base para `ADMIN` y `EDITOR` (nunca para `READER`).
 
 | Visor                          | INTERNAL oficial | INTERNAL en Borrador o En revisión, propio | INTERNAL en Borrador o En revisión, ajeno | RESTRICTED / CONFIDENTIAL |
 |--------------------------------|:----------------:|:------------------------------------------:|:-----------------------------------------:|:-------------------------:|
@@ -74,6 +74,58 @@ en la base solo para `EDITOR`.
 
 Oficial = `NOT_REQUIRED`, `APPROVED` o `ARCHIVED`. El detalle del `ACCESS_DENIED` por estado es
 `document_id: X, workflow_status: Y, user_role: Z`.
+
+## Envío a revisión (HU-35)
+
+`POST /documents/{id}/submit` aplica tres controles, en este orden:
+
+1. **Rol:** `@PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")`; un `READER` recibe `403`.
+2. **Acceso:** la misma regla de visibilidad de HU-29 y HU-42 (`DocumentAccessValidator`). Un documento que el
+   usuario no puede ver responde `403` y registra `ACCESS_DENIED`; por eso un `EDITOR` autor de un documento
+   `RESTRICTED` no puede enviarlo (solo un `ADMIN`).
+3. **Autoría:** solo el autor del documento o un `ADMIN`. El permiso `canApprove` **no** autoriza a enviar
+   documentos ajenos.
+
+La nota para el revisor no se escribe en los logs de la aplicación.
+
+## Aprobación — visto bueno digital (HU-37)
+
+`POST /documents/{id}/approve` aplica cuatro controles, en este orden, y solo después comprueba el estado (`409`):
+
+1. **Rol:** `@PreAuthorize("hasAnyRole('ADMIN', 'EDITOR')")`; un `READER` recibe `403`.
+2. **Acceso:** la misma regla de visibilidad de HU-29 y HU-42. Un aprobador no `ADMIN` no ve documentos
+   `RESTRICTED`/`CONFIDENTIAL`, recibe `403` y se registra `ACCESS_DENIED`.
+3. **Permiso vigente:** `canApprove`, estado `ACTIVE` y rol distinto de `READER`, leídos de la base en cada
+   solicitud (no del JWT). Un `ADMIN` sin la casilla no aprueba; retirar el permiso o desactivar al usuario surte
+   efecto aunque su token siga vigente.
+4. **Separación de funciones:** nadie aprueba un documento que cargó, aunque sea `ADMIN` con permiso (D-03).
+
+El permiso se evalúa antes que el estado para no revelar el estado del documento a quien no podría aprobarlo. El
+comentario del aprobador no se escribe en los logs de la aplicación.
+
+## Devolución con observaciones (HU-38)
+
+`POST /documents/{id}/return` aplica exactamente los mismos controles que la aprobación, en el mismo orden y con los
+mismos mensajes (`assertCanResolveReview`): rol, acceso, permiso vigente leído de la base y separación de funciones.
+Las observaciones se validan antes, en el controlador. No se escriben en los logs de la aplicación ni en el `detail`
+de la bitácora: solo quedan en `document_approval_events`.
+
+## Edición y eliminación según el estado del flujo (HU-40)
+
+Las reglas viven en `Document` (`isMetadataLockedFor`, `requiresChangeReason`, `isDeletable`) y las aplica
+`DocumentCommandServiceImpl`, con la fila del documento bloqueada como en las transiciones.
+
+| Acción | `ADMIN` | `EDITOR` | `READER` |
+|--------|---------|----------|----------|
+| Editar metadatos en Borrador o Sin flujo | Sí | Solo si es el autor | No |
+| Editar metadatos en Aprobado | Sí, con motivo | No (409) | No |
+| Editar metadatos En revisión o Archivado | No (409) | No (409) | No |
+| Eliminar (lógico) en Borrador o Sin flujo | Sí | No | No |
+| Eliminar En revisión, Aprobado o Archivado | No (409) | No | No |
+
+El permiso de HU-13 se comprueba antes que el estado: un EDITOR que no es el autor recibe `403` sin conocer el
+estado del documento. El motivo del cambio se registra en la bitácora y en el historial, pero no en los logs de la
+aplicación.
 
 ## Rutas públicas
 

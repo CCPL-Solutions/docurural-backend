@@ -8,6 +8,8 @@ import co.edu.docurural.document.enums.DocumentWorkflowStatus;
 import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
+import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.user.enums.UserRole;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -108,6 +110,80 @@ public class Document {
         if (this.status != DocumentStatus.ACTIVE) {
             throw new BusinessRuleException(BusinessErrorCode.FORBIDDEN, errorMessage);
         }
+    }
+
+    /**
+     * DRAFT → IN_REVIEW; cada envío abre el ciclo siguiente (el primero, el 1). Autoría y acceso los
+     * valida el servicio.
+     *
+     * @param notDraftMessage mensaje ya resuelto para el conflicto si el documento no está en DRAFT
+     * @throws ConflictException si el documento no está en DRAFT
+     */
+    public void submitForReview(String notDraftMessage) {
+        if (this.workflowStatus != DocumentWorkflowStatus.DRAFT) {
+            throw new ConflictException(notDraftMessage);
+        }
+        this.workflowStatus = DocumentWorkflowStatus.IN_REVIEW;
+        this.cycleNumber += 1;
+    }
+
+    /** En revisión: el único estado que se puede aprobar o devolver (HU-37/HU-38). */
+    public boolean isInReview() {
+        return this.workflowStatus == DocumentWorkflowStatus.IN_REVIEW;
+    }
+
+    /**
+     * IN_REVIEW → APPROVED (visto bueno, HU-37). No abre ciclo. Acceso, permiso y autoría los valida
+     * el servicio.
+     *
+     * @param alreadyProcessedMessage mensaje ya resuelto para el conflicto si el documento no está en
+     *                                IN_REVIEW
+     * @throws ConflictException si el documento no está en IN_REVIEW
+     */
+    public void approve(String alreadyProcessedMessage) {
+        if (!isInReview()) {
+            throw new ConflictException(alreadyProcessedMessage);
+        }
+        this.workflowStatus = DocumentWorkflowStatus.APPROVED;
+    }
+
+    /**
+     * IN_REVIEW → DRAFT (devolución con observaciones, HU-38). No cambia el ciclo: lo abre el siguiente
+     * envío. Acceso, permiso y autoría los valida el servicio.
+     *
+     * @param alreadyProcessedMessage mensaje ya resuelto para el conflicto si el documento no está en
+     *                                IN_REVIEW
+     * @throws ConflictException si el documento no está en IN_REVIEW
+     */
+    public void returnToAuthor(String alreadyProcessedMessage) {
+        if (!isInReview()) {
+            throw new ConflictException(alreadyProcessedMessage);
+        }
+        this.workflowStatus = DocumentWorkflowStatus.DRAFT;
+    }
+
+    /**
+     * {@code true} si el rol no puede editar los metadatos en el estado actual del flujo (HU-40): en
+     * revisión y archivado nadie; aprobado, todos salvo el ADMIN. Borrador y sin flujo siguen la regla
+     * de HU-13, que valida el servicio.
+     */
+    public boolean isMetadataLockedFor(UserRole role) {
+        return switch (this.workflowStatus) {
+            case IN_REVIEW, ARCHIVED -> true;
+            case APPROVED -> role != UserRole.ADMIN;
+            case DRAFT, NOT_REQUIRED -> false;
+        };
+    }
+
+    /** Editar un documento aprobado exige motivo del cambio (HU-40, D-04). */
+    public boolean requiresChangeReason() {
+        return this.workflowStatus == DocumentWorkflowStatus.APPROVED;
+    }
+
+    /** Solo se eliminan lógicamente borradores y documentos sin flujo (HU-40, D-10). */
+    public boolean isDeletable() {
+        return this.workflowStatus == DocumentWorkflowStatus.DRAFT
+                || this.workflowStatus == DocumentWorkflowStatus.NOT_REQUIRED;
     }
 
     /** Marca el documento como eliminado lógicamente. */

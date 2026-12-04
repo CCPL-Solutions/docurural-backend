@@ -38,7 +38,16 @@ public record DocumentDetailResponseDto(
         String sensitivityLevel,
         @Schema(description = "Estado del documento en el flujo de aprobación", example = "DRAFT",
                 allowableValues = {"NOT_REQUIRED", "DRAFT", "IN_REVIEW", "APPROVED", "ARCHIVED"})
-        String workflowStatus) {
+        String workflowStatus,
+        @Schema(description = "Fecha y hora del envío a revisión del ciclo en curso. Solo informada si workflowStatus = IN_REVIEW.",
+                nullable = true, example = "2026-11-29T10:15:30")
+        LocalDateTime submittedAt,
+        @Schema(description = "true si el usuario autenticado puede aprobar o devolver el documento en este momento: "
+                + "el documento está IN_REVIEW; el usuario está activo, es ADMIN o EDITOR y tiene permiso de aprobar "
+                + "(leído de la base en cada consulta); no es quien lo cargó; y, si es RESTRICTED o CONFIDENTIAL, "
+                + "es ADMIN. En cualquier otro caso, false.",
+                requiredMode = Schema.RequiredMode.REQUIRED, example = "true")
+        boolean canApprove) {
 
     @Schema(description = "Referencia resumida de la categoría del documento.")
     public record CategoryRef(

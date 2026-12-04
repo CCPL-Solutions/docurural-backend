@@ -1,6 +1,8 @@
 package co.edu.docurural.document.controller;
 
 import co.edu.docurural.document.dto.ActiveFiltersResponseDto;
+import co.edu.docurural.document.dto.ApproveDocumentRequestDto;
+import co.edu.docurural.document.dto.ApproveDocumentResponseDto;
 import co.edu.docurural.document.dto.DeleteDocumentResponseDto;
 import co.edu.docurural.document.dto.DocumentDetailResponseDto;
 import co.edu.docurural.document.dto.DocumentFileContentDto;
@@ -9,6 +11,11 @@ import co.edu.docurural.document.dto.DocumentPageRequestDto;
 import co.edu.docurural.document.dto.DocumentSearchFiltersDto;
 import co.edu.docurural.document.dto.DocumentSummaryResponseDto;
 import co.edu.docurural.document.dto.FilterOptionsResponseDto;
+import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
+import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
+import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
+import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
+import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.enums.DocumentFormat;
@@ -17,11 +24,14 @@ import co.edu.docurural.document.service.DocumentCommandService;
 import co.edu.docurural.document.service.DocumentContentService;
 import co.edu.docurural.document.service.DocumentQueryService;
 import co.edu.docurural.document.service.DocumentSearchService;
+import co.edu.docurural.document.service.DocumentWorkflowService;
 import co.edu.docurural.shared.audit.AuditContext;
 import co.edu.docurural.shared.audit.AuditContextResolver;
 import co.edu.docurural.shared.config.SecurityConfig;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
+import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.shared.exception.FieldValidationException;
 import co.edu.docurural.shared.exception.FileStorageException;
 import co.edu.docurural.shared.exception.GlobalExceptionHandler;
 import co.edu.docurural.shared.util.ContentDispositionResolver;
@@ -36,9 +46,12 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ByteArrayResource;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -48,11 +61,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -84,6 +101,8 @@ class DocumentControllerWebMvcTest {
     DocumentContentService documentContentService;
     @MockitoBean
     DocumentBatchService documentBatchService;
+    @MockitoBean
+    DocumentWorkflowService documentWorkflowService;
     @MockitoBean
     AuditContextResolver auditContextResolver;
 
@@ -355,6 +374,96 @@ class DocumentControllerWebMvcTest {
     }
 
     // ------------------------------------------------------------------
+    // HU-40: restricciones por estado del flujo
+    // ------------------------------------------------------------------
+
+    private static String updateBody(String changeReasonJson) {
+        return """
+                {
+                  "title": "Acta Consejo Directivo Marzo 2026 - Revisado",
+                  "categoryId": 1,
+                  "responsibleArea": "Rectoría",
+                  "documentDate": "2026-03-15",
+                  "sensitivityLevel": "INTERNAL",
+                  "changeReason": %s
+                }
+                """.formatted(changeReasonJson);
+    }
+
+    @Test
+    void updateMetadata_returns409_whenServiceThrowsConflict() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any()))
+                .thenThrow(new ConflictException("El documento está en revisión y no puede modificarse"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("null")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("El documento está en revisión y no puede modificarse"));
+    }
+
+    @Test
+    void updateMetadata_returns400WithFieldError_whenServiceRejectsChangeReason() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any()))
+                .thenThrow(new FieldValidationException("changeReason", "Debe indicar el motivo del cambio"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("null")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.changeReason").value("Debe indicar el motivo del cambio"));
+    }
+
+    @Test
+    void updateMetadata_returns400_whenChangeReasonExceeds500() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("\"" + "a".repeat(501) + "\"")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.changeReason")
+                        .value("El motivo del cambio no puede exceder 500 caracteres"));
+
+        verify(documentCommandService, never()).updateMetadata(any(), any(), any());
+    }
+
+    @Test
+    void updateMetadata_passesChangeReasonToService_whenPresent() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any())).thenReturn(
+                new UpdateDocumentMetadataResponseDto(47L, "Acta Consejo Directivo Marzo 2026 - Revisado", "Actas",
+                        "Rectoría", LocalDate.of(2026, 3, 15), null, "INTERNAL", "APPROVED",
+                        "Documento actualizado exitosamente"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("\"Se corrige la fecha del acta digitada mal\"")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"));
+
+        ArgumentCaptor<UpdateDocumentMetadataRequestDto> captor =
+                ArgumentCaptor.forClass(UpdateDocumentMetadataRequestDto.class);
+        verify(documentCommandService).updateMetadata(eq(47L), captor.capture(), any());
+        assertThat(captor.getValue().changeReason()).isEqualTo("Se corrige la fecha del acta digitada mal");
+    }
+
+    @Test
+    void deleteLogical_returns409_whenServiceThrowsConflict() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.deleteLogical(eq(47L), any()))
+                .thenThrow(new ConflictException(
+                        "Solo se pueden eliminar documentos en borrador o sin flujo de aprobación"));
+
+        mockMvc.perform(delete("/documents/47"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("Solo se pueden eliminar documentos en borrador o sin flujo de aprobación"));
+    }
+
+    // ------------------------------------------------------------------
     // GET /documents/{id} (DOC-02)
     // ------------------------------------------------------------------
 
@@ -374,7 +483,9 @@ class DocumentControllerWebMvcTest {
                 LocalDateTime.of(2026, 4, 10, 9, 30),
                 "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7",
                 "INTERNAL",
-                "NOT_REQUIRED");
+                "NOT_REQUIRED",
+                null,
+                false);
 
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
@@ -387,7 +498,8 @@ class DocumentControllerWebMvcTest {
                 .andExpect(jsonPath("$.uploadedBy.id").value(10))
                 .andExpect(jsonPath("$.uploadedBy.fullName").value("Ana Admin"))
                 .andExpect(jsonPath("$.fileHash").value("3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7"))
-                .andExpect(jsonPath("$.fileFormat").value("PDF"));
+                .andExpect(jsonPath("$.fileFormat").value("PDF"))
+                .andExpect(jsonPath("$.canApprove").value(false));
     }
 
     @Test
@@ -585,7 +697,8 @@ class DocumentControllerWebMvcTest {
                 .andExpect(jsonPath("$.documents[0].id").value(47))
                 .andExpect(jsonPath("$.documents[0].title").value("Acta Consejo Directivo Marzo 2026"))
                 .andExpect(jsonPath("$.documents[0].category").value("Actas"))
-                .andExpect(jsonPath("$.documents[0].fileFormat").value("PDF"));
+                .andExpect(jsonPath("$.documents[0].fileFormat").value("PDF"))
+                .andExpect(jsonPath("$.documents[0].canApprove").doesNotExist());
     }
 
     @Test
@@ -828,7 +941,9 @@ class DocumentControllerWebMvcTest {
                 LocalDateTime.of(2026, 4, 10, 9, 30),
                 null,
                 "INTERNAL",
-                "DRAFT");
+                "DRAFT",
+                null,
+                false);
         when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
 
         mockMvc.perform(get("/documents/48"))
@@ -881,5 +996,406 @@ class DocumentControllerWebMvcTest {
                 "INTERNAL",
                 "DRAFT",
                 "Documento cargado como borrador");
+    }
+
+    // ------------------------------------------------------------------
+    // POST /documents/{id}/submit (HU-35)
+    // ------------------------------------------------------------------
+
+    private static final LocalDateTime SUBMITTED_AT = LocalDateTime.of(2026, 11, 29, 10, 15, 30);
+
+    private static SubmitDocumentResponseDto submitResponse() {
+        return new SubmitDocumentResponseDto(48L, "IN_REVIEW", 1, SUBMITTED_AT, "Documento enviado a revisión");
+    }
+
+    @Test
+    void submit_returns200_withResponseBody() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"Revisar pág. 2\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(48))
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.cycleNumber").value(1))
+                .andExpect(jsonPath("$.submittedAt").value("2026-11-29T10:15:30"))
+                .andExpect(jsonPath("$.message").value("Documento enviado a revisión"));
+
+        ArgumentCaptor<SubmitDocumentRequestDto> captor = ArgumentCaptor.forClass(SubmitDocumentRequestDto.class);
+        verify(documentWorkflowService).submitForReview(eq(48L), captor.capture(), eq(EDITOR_AUDIT));
+        assertThat(captor.getValue().note()).isEqualTo("Revisar pág. 2");
+    }
+
+    @Test
+    void submit_returns200_whenBodyIsOmitted() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), isNull(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"));
+
+        verify(documentWorkflowService).submitForReview(eq(48L), isNull(), eq(EDITOR_AUDIT));
+    }
+
+    @Test
+    void submit_returns400_whenNoteExceeds500Chars() throws Exception {
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"" + "a".repeat(501) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void submit_accepts500CharNote_atLimit() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(submitResponse());
+
+        mockMvc.perform(post("/documents/48/submit")
+                        .contentType("application/json")
+                        .content("{\"note\":\"" + "a".repeat(500) + "\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void submit_returns403_whenServiceRejectsAuthorship() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), any()))
+                .thenThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                        "No tiene permisos para enviar este documento"));
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("No tiene permisos para enviar este documento"));
+    }
+
+    @Test
+    void submit_requiresAdminOrEditorRole() throws Exception {
+        // En @WebMvcTest la seguridad está desactivada: la regla de rol se verifica en la anotación.
+        PreAuthorize rule = DocumentController.class
+                .getMethod("submit", Long.class, SubmitDocumentRequestDto.class, HttpServletRequest.class)
+                .getAnnotation(PreAuthorize.class);
+
+        assertThat(rule).isNotNull();
+        assertThat(rule.value()).isEqualTo("hasAnyRole('ADMIN', 'EDITOR')");
+    }
+
+    @Test
+    void submit_returns409_whenDocumentIsNotDraft() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(48L), any(), any()))
+                .thenThrow(new ConflictException("El documento ya no está en borrador. Actualice la pantalla"));
+
+        mockMvc.perform(post("/documents/48/submit"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("El documento ya no está en borrador. Actualice la pantalla"));
+    }
+
+    @Test
+    void submit_returns404_whenDocumentNotFound() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.submitForReview(eq(99L), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
+
+        mockMvc.perform(post("/documents/99/submit"))
+                .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // POST /documents/{id}/approve (HU-37)
+    // ------------------------------------------------------------------
+
+    private static final LocalDateTime APPROVED_AT = LocalDateTime.of(2026, 12, 2, 9, 40, 12);
+    private static final String FILE_HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    private static ApproveDocumentResponseDto approveResponse() {
+        return new ApproveDocumentResponseDto(48L, "APPROVED", 1, 7L, APPROVED_AT, "Conforme",
+                FILE_HASH, null, "Documento aprobado");
+    }
+
+    @Test
+    void approve_returns200_withResponseBody() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"Conforme\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(48))
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.cycleNumber").value(1))
+                .andExpect(jsonPath("$.approvedBy").value(7))
+                .andExpect(jsonPath("$.approvedAt").value("2026-12-02T09:40:12"))
+                .andExpect(jsonPath("$.comment").value("Conforme"))
+                .andExpect(jsonPath("$.fileHash").value(FILE_HASH))
+                .andExpect(jsonPath("$.fileHashNote").doesNotExist())
+                .andExpect(jsonPath("$.message").value("Documento aprobado"));
+
+        ArgumentCaptor<ApproveDocumentRequestDto> captor = ArgumentCaptor.forClass(ApproveDocumentRequestDto.class);
+        verify(documentWorkflowService).approve(eq(48L), captor.capture(), eq(EDITOR_AUDIT));
+        assertThat(captor.getValue().comment()).isEqualTo("Conforme");
+    }
+
+    @Test
+    void approve_returns200_whenBodyIsOmitted() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), isNull(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"));
+
+        verify(documentWorkflowService).approve(eq(48L), isNull(), eq(EDITOR_AUDIT));
+    }
+
+    @Test
+    void approve_returns400_whenCommentExceeds1000Chars() throws Exception {
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"" + "a".repeat(1001) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void approve_accepts1000CharComment_atLimit() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(approveResponse());
+
+        mockMvc.perform(post("/documents/48/approve")
+                        .contentType("application/json")
+                        .content("{\"comment\":\"" + "a".repeat(1000) + "\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void approve_requiresAdminOrEditorRole() throws Exception {
+        // En @WebMvcTest la seguridad está desactivada: la regla de rol se verifica en la anotación.
+        PreAuthorize rule = DocumentController.class
+                .getMethod("approve", Long.class, ApproveDocumentRequestDto.class, HttpServletRequest.class)
+                .getAnnotation(PreAuthorize.class);
+
+        assertThat(rule).isNotNull();
+        assertThat(rule.value()).isEqualTo("hasAnyRole('ADMIN', 'EDITOR')");
+    }
+
+    @Test
+    void approve_returns403_whenServiceRejectsPermission() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), any()))
+                .thenThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                        "No tiene permisos para aprobar documentos"));
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("No tiene permisos para aprobar documentos"));
+    }
+
+    @Test
+    void approve_returns409_whenAlreadyProcessed() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(48L), any(), any()))
+                .thenThrow(new ConflictException("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+
+        mockMvc.perform(post("/documents/48/approve"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+    }
+
+    @Test
+    void approve_returns404_whenDocumentNotFound() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.approve(eq(99L), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
+
+        mockMvc.perform(post("/documents/99/approve"))
+                .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // HU-38 — POST /documents/{id}/return
+    // ------------------------------------------------------------------
+
+    private static final String OBSERVATIONS = "Falta la firma del rector en la página 2.";
+    private static final String VALID_RETURN_BODY = "{\"comment\":\"" + OBSERVATIONS + "\"}";
+
+    private static ReturnDocumentResponseDto returnResponse() {
+        return new ReturnDocumentResponseDto(48L, "DRAFT", 1, 7L, APPROVED_AT, OBSERVATIONS,
+                "Documento devuelto al autor con sus observaciones");
+    }
+
+    private ResultActions performReturn(String body) throws Exception {
+        return mockMvc.perform(post("/documents/48/return").contentType("application/json").content(body));
+    }
+
+    @Test
+    void return_returns200_withResponseBody() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.returnToAuthor(eq(48L), any(), eq(EDITOR_AUDIT))).thenReturn(returnResponse());
+
+        performReturn(VALID_RETURN_BODY)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(48))
+                .andExpect(jsonPath("$.workflowStatus").value("DRAFT"))
+                .andExpect(jsonPath("$.cycleNumber").value(1))
+                .andExpect(jsonPath("$.returnedBy").value(7))
+                .andExpect(jsonPath("$.returnedAt").value("2026-12-02T09:40:12"))
+                .andExpect(jsonPath("$.comment").value(OBSERVATIONS))
+                .andExpect(jsonPath("$.message").value("Documento devuelto al autor con sus observaciones"));
+
+        ArgumentCaptor<ReturnDocumentRequestDto> captor = ArgumentCaptor.forClass(ReturnDocumentRequestDto.class);
+        verify(documentWorkflowService).returnToAuthor(eq(48L), captor.capture(), eq(EDITOR_AUDIT));
+        assertThat(captor.getValue().comment()).isEqualTo(OBSERVATIONS);
+    }
+
+    @Test
+    void return_returns400_whenCommentIsMissing() throws Exception {
+        performReturn("{}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.comment").value("Debe indicar el motivo de la devolución"));
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void return_returns400_whenCommentIsBlank() throws Exception {
+        performReturn("{\"comment\":\"   \"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.comment").value("Debe indicar el motivo de la devolución"));
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void return_returns400_whenCommentIsTooShort() throws Exception {
+        performReturn("{\"comment\":\"corto\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.comment")
+                        .value("Las observaciones deben tener al menos 10 caracteres"));
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void return_returns400_whenCommentExceeds1000Chars() throws Exception {
+        performReturn("{\"comment\":\"" + "a".repeat(1001) + "\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.comment")
+                        .value("Las observaciones no pueden exceder 1000 caracteres"));
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void return_returns400_whenBodyIsOmitted() throws Exception {
+        mockMvc.perform(post("/documents/48/return"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(documentWorkflowService);
+    }
+
+    @Test
+    void return_requiresAdminOrEditorRole() throws Exception {
+        // En @WebMvcTest la seguridad está desactivada: la regla de rol se verifica en la anotación.
+        PreAuthorize rule = DocumentController.class
+                .getMethod("returnToAuthor", Long.class, ReturnDocumentRequestDto.class, HttpServletRequest.class)
+                .getAnnotation(PreAuthorize.class);
+
+        assertThat(rule).isNotNull();
+        assertThat(rule.value()).isEqualTo("hasAnyRole('ADMIN', 'EDITOR')");
+    }
+
+    @Test
+    void return_returns403_whenServiceRejectsPermission() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.returnToAuthor(eq(48L), any(), any()))
+                .thenThrow(new BusinessRuleException(BusinessErrorCode.FORBIDDEN,
+                        "No tiene permisos para aprobar documentos"));
+
+        performReturn(VALID_RETURN_BODY)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("No tiene permisos para aprobar documentos"));
+    }
+
+    @Test
+    void return_returns409_whenAlreadyProcessed() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.returnToAuthor(eq(48L), any(), any()))
+                .thenThrow(new ConflictException("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+
+        performReturn(VALID_RETURN_BODY)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("El documento ya fue procesado por otro usuario. Actualice la pantalla"));
+    }
+
+    @Test
+    void return_returns404_whenDocumentNotFound() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentWorkflowService.returnToAuthor(eq(99L), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Documento no encontrado con id 99"));
+
+        mockMvc.perform(post("/documents/99/return").contentType("application/json").content(VALID_RETURN_BODY))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void getById_includesSubmittedAt_whenPresent() throws Exception {
+        DocumentDetailResponseDto response = new DocumentDetailResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Acta de reunión",
+                new DocumentDetailResponseDto.CategoryRef(1L, "Actas"),
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
+                LocalDateTime.of(2026, 4, 10, 9, 30),
+                null,
+                "INTERNAL",
+                "IN_REVIEW",
+                SUBMITTED_AT,
+                false);
+        when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
+
+        mockMvc.perform(get("/documents/48"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.submittedAt").value("2026-11-29T10:15:30"));
+    }
+
+    @Test
+    void getById_includesCanApprove_whenTrue() throws Exception {
+        DocumentDetailResponseDto response = new DocumentDetailResponseDto(
+                48L,
+                "Acta Consejo Directivo Marzo 2026",
+                "Acta de reunión",
+                new DocumentDetailResponseDto.CategoryRef(1L, "Actas"),
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "PDF",
+                524288L,
+                "acta.pdf",
+                new DocumentDetailResponseDto.UploadedByRef(10L, "Ana Admin"),
+                LocalDateTime.of(2026, 4, 10, 9, 30),
+                null,
+                "INTERNAL",
+                "IN_REVIEW",
+                SUBMITTED_AT,
+                true);
+        when(documentQueryService.findDetailById(eq(48L), any())).thenReturn(response);
+
+        mockMvc.perform(get("/documents/48"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.canApprove").value(true));
     }
 }

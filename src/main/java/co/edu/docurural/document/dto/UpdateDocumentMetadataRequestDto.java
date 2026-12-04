@@ -14,6 +14,9 @@ import java.time.LocalDate;
  *
  * <p>Si {@code description} se omite o llega en {@code null}, el backend mantiene
  * la descripción actual del documento.
+ *
+ * <p>{@code changeReason} solo se exige al editar un documento aprobado (HU-40); en borrador o sin
+ * flujo se ignora.
  */
 @Schema(description = "Campos editables de metadatos del documento")
 public record UpdateDocumentMetadataRequestDto(
@@ -45,7 +48,14 @@ public record UpdateDocumentMetadataRequestDto(
         @NotNull(message = "{validation.document.sensitivity.required}")
         @Schema(description = "Nivel de sensibilidad del documento. No puede ser inferior al default de su categoría",
                 example = "INTERNAL", allowableValues = {"INTERNAL", "RESTRICTED", "CONFIDENTIAL"})
-        SensitivityLevel sensitivityLevel
+        SensitivityLevel sensitivityLevel,
+
+        @Nullable
+        @Size(max = 500, message = "{validation.document.change-reason.size}")
+        @Schema(description = "Motivo del cambio. Obligatorio (mínimo 10 caracteres) si el documento está APPROVED; "
+                + "se ignora en DRAFT y NOT_REQUIRED", nullable = true,
+                example = "Se corrige la fecha del acta, que se digitó mal al cargarla.")
+        String changeReason
 ) {
 }
 
