@@ -9,6 +9,7 @@ import co.edu.docurural.shared.enums.SensitivityLevel;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
 import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.user.enums.UserRole;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -159,6 +160,30 @@ public class Document {
             throw new ConflictException(alreadyProcessedMessage);
         }
         this.workflowStatus = DocumentWorkflowStatus.DRAFT;
+    }
+
+    /**
+     * {@code true} si el rol no puede editar los metadatos en el estado actual del flujo (HU-40): en
+     * revisión y archivado nadie; aprobado, todos salvo el ADMIN. Borrador y sin flujo siguen la regla
+     * de HU-13, que valida el servicio.
+     */
+    public boolean isMetadataLockedFor(UserRole role) {
+        return switch (this.workflowStatus) {
+            case IN_REVIEW, ARCHIVED -> true;
+            case APPROVED -> role != UserRole.ADMIN;
+            case DRAFT, NOT_REQUIRED -> false;
+        };
+    }
+
+    /** Editar un documento aprobado exige motivo del cambio (HU-40, D-04). */
+    public boolean requiresChangeReason() {
+        return this.workflowStatus == DocumentWorkflowStatus.APPROVED;
+    }
+
+    /** Solo se eliminan lógicamente borradores y documentos sin flujo (HU-40, D-10). */
+    public boolean isDeletable() {
+        return this.workflowStatus == DocumentWorkflowStatus.DRAFT
+                || this.workflowStatus == DocumentWorkflowStatus.NOT_REQUIRED;
     }
 
     /** Marca el documento como eliminado lógicamente. */

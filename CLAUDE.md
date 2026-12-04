@@ -122,7 +122,7 @@ public abstract class DocumentMapper {
 
 | Interfaz                 | Responsabilidad                                                                                          |
 |--------------------------|----------------------------------------------------------------------------------------------------------|
-| `DocumentCommandService` | Escritura: upload, updateMetadata, deleteLogical, uploadSingleForBatch, raiseSensitivityForCategory      |
+| `DocumentCommandService` | Escritura: upload, updateMetadata, deleteLogical, uploadSingleForBatch, raiseSensitivityForCategory. `updateMetadata` y `deleteLogical` bloquean la fila (`findForUpdateByIdAndStatus`) y aplican las reglas por estado de HU-40 |
 | `DocumentQueryService`   | Lectura por ID (`findDetailById`), conteos por categoría y datos visibles para el dashboard (`countVisible*`, `findRecentVisible`) |
 | `DocumentSearchService`  | Búsqueda con JPA Specification + filtros paginados (`DocumentSearchFiltersDto`, `DocumentPageRequestDto`); opciones del panel de filtros |
 | `DocumentContentService` | Servicio de archivo: `openForView` / `openForDownload` con `Content-Disposition`                         |
@@ -136,6 +136,11 @@ La visibilidad de documentos (sensibilidad de HU-29 + estado del flujo de HU-42)
 `DocumentViewer` decide y `DocumentSpecifications.visibleTo(viewer)` lo traduce a SQL. `DocumentViewerResolver` arma el
 visor en cada solicitud con el id y el rol del JWT y consulta `can_approve` en la base (ADMIN y EDITOR). El listado, la
 búsqueda, el dashboard y `DocumentAccessValidator` usan esa misma regla; no se debe duplicar en otro servicio.
+
+Las restricciones de edición y eliminación por estado del flujo (HU-40) viven solo en los predicados de `Document`
+(`isMetadataLockedFor(role)`, `requiresChangeReason()`, `isDeletable()`); `DocumentCommandServiceImpl` los aplica después
+de la regla de HU-13 (403 antes que 409) y no se deben duplicar en otro sitio. Corregir un documento aprobado exige
+`changeReason` e inserta `METADATA_CHANGED` en la misma transacción, antes de registrar `EDIT_DOC`.
 
 El estado inicial del flujo de aprobación (`DocumentWorkflowStatus`) lo fija `DocumentCommandService` en cada carga
 consultando `CategoryQueryService.requiresApproval` (HU-33); ninguna otra operación lo recalcula.
@@ -208,7 +213,7 @@ void create_persistsAndLogs_whenNameIsUnique()
 
 **Fixtures** — usar siempre los builders de `src/test/java/co/edu/docurural/support/TestFixtures.java`
 (`userAdmin(id)`, `userEditor(id)`, `userReader(id)`, `userApprover(id)`, `categoryActive(id, name)`,
-`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
+`categoryRequiringApproval(id, name)`, `uploadDocumentRequest(categoryId)`, `updateDocumentMetadataRequest(categoryId[, changeReason])`, `documentDraft/InReview/Approved/Archived(id, category, author)`,
 `documentDraftInCycle(id, category, author, cycle)`, `documentInReviewInCycle(id, category, author, cycle)`,
 `documentInReviewWithSensitivity(id, category, author, level)`,
 `submitDocumentRequest(note)`, `approveDocumentRequest(comment)`, `returnDocumentRequest(comment)`, `viewerAdminApprover(id)`,

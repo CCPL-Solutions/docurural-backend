@@ -110,6 +110,23 @@ mismos mensajes (`assertCanResolveReview`): rol, acceso, permiso vigente leído 
 Las observaciones se validan antes, en el controlador. No se escriben en los logs de la aplicación ni en el `detail`
 de la bitácora: solo quedan en `document_approval_events`.
 
+## Edición y eliminación según el estado del flujo (HU-40)
+
+Las reglas viven en `Document` (`isMetadataLockedFor`, `requiresChangeReason`, `isDeletable`) y las aplica
+`DocumentCommandServiceImpl`, con la fila del documento bloqueada como en las transiciones.
+
+| Acción | `ADMIN` | `EDITOR` | `READER` |
+|--------|---------|----------|----------|
+| Editar metadatos en Borrador o Sin flujo | Sí | Solo si es el autor | No |
+| Editar metadatos en Aprobado | Sí, con motivo | No (409) | No |
+| Editar metadatos En revisión o Archivado | No (409) | No (409) | No |
+| Eliminar (lógico) en Borrador o Sin flujo | Sí | No | No |
+| Eliminar En revisión, Aprobado o Archivado | No (409) | No | No |
+
+El permiso de HU-13 se comprueba antes que el estado: un EDITOR que no es el autor recibe `403` sin conocer el
+estado del documento. El motivo del cambio se registra en la bitácora y en el historial, pero no en los logs de la
+aplicación.
+
 ## Rutas públicas
 
 Las siguientes rutas no requieren autenticación (evaluadas sin el context-path `/api`):

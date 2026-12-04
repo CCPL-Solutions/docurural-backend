@@ -15,6 +15,7 @@ import co.edu.docurural.document.dto.ReturnDocumentRequestDto;
 import co.edu.docurural.document.dto.ReturnDocumentResponseDto;
 import co.edu.docurural.document.dto.SubmitDocumentRequestDto;
 import co.edu.docurural.document.dto.SubmitDocumentResponseDto;
+import co.edu.docurural.document.dto.UpdateDocumentMetadataRequestDto;
 import co.edu.docurural.document.dto.UpdateDocumentMetadataResponseDto;
 import co.edu.docurural.document.dto.UploadDocumentResponseDto;
 import co.edu.docurural.document.enums.DocumentFormat;
@@ -30,6 +31,7 @@ import co.edu.docurural.shared.config.SecurityConfig;
 import co.edu.docurural.shared.exception.BusinessErrorCode;
 import co.edu.docurural.shared.exception.BusinessRuleException;
 import co.edu.docurural.shared.exception.ConflictException;
+import co.edu.docurural.shared.exception.FieldValidationException;
 import co.edu.docurural.shared.exception.FileStorageException;
 import co.edu.docurural.shared.exception.GlobalExceptionHandler;
 import co.edu.docurural.shared.util.ContentDispositionResolver;
@@ -60,6 +62,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -368,6 +371,96 @@ class DocumentControllerWebMvcTest {
 
         mockMvc.perform(delete("/documents/99"))
                 .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // HU-40: restricciones por estado del flujo
+    // ------------------------------------------------------------------
+
+    private static String updateBody(String changeReasonJson) {
+        return """
+                {
+                  "title": "Acta Consejo Directivo Marzo 2026 - Revisado",
+                  "categoryId": 1,
+                  "responsibleArea": "Rectoría",
+                  "documentDate": "2026-03-15",
+                  "sensitivityLevel": "INTERNAL",
+                  "changeReason": %s
+                }
+                """.formatted(changeReasonJson);
+    }
+
+    @Test
+    void updateMetadata_returns409_whenServiceThrowsConflict() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any()))
+                .thenThrow(new ConflictException("El documento está en revisión y no puede modificarse"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("null")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("El documento está en revisión y no puede modificarse"));
+    }
+
+    @Test
+    void updateMetadata_returns400WithFieldError_whenServiceRejectsChangeReason() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any()))
+                .thenThrow(new FieldValidationException("changeReason", "Debe indicar el motivo del cambio"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("null")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.changeReason").value("Debe indicar el motivo del cambio"));
+    }
+
+    @Test
+    void updateMetadata_returns400_whenChangeReasonExceeds500() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("\"" + "a".repeat(501) + "\"")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.changeReason")
+                        .value("El motivo del cambio no puede exceder 500 caracteres"));
+
+        verify(documentCommandService, never()).updateMetadata(any(), any(), any());
+    }
+
+    @Test
+    void updateMetadata_passesChangeReasonToService_whenPresent() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.updateMetadata(eq(47L), any(), any())).thenReturn(
+                new UpdateDocumentMetadataResponseDto(47L, "Acta Consejo Directivo Marzo 2026 - Revisado", "Actas",
+                        "Rectoría", LocalDate.of(2026, 3, 15), null, "INTERNAL", "APPROVED",
+                        "Documento actualizado exitosamente"));
+
+        mockMvc.perform(put("/documents/47")
+                        .contentType("application/json")
+                        .content(updateBody("\"Se corrige la fecha del acta digitada mal\"")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowStatus").value("APPROVED"));
+
+        ArgumentCaptor<UpdateDocumentMetadataRequestDto> captor =
+                ArgumentCaptor.forClass(UpdateDocumentMetadataRequestDto.class);
+        verify(documentCommandService).updateMetadata(eq(47L), captor.capture(), any());
+        assertThat(captor.getValue().changeReason()).isEqualTo("Se corrige la fecha del acta digitada mal");
+    }
+
+    @Test
+    void deleteLogical_returns409_whenServiceThrowsConflict() throws Exception {
+        when(auditContextResolver.resolve(any())).thenReturn(EDITOR_AUDIT);
+        when(documentCommandService.deleteLogical(eq(47L), any()))
+                .thenThrow(new ConflictException(
+                        "Solo se pueden eliminar documentos en borrador o sin flujo de aprobación"));
+
+        mockMvc.perform(delete("/documents/47"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("Solo se pueden eliminar documentos en borrador o sin flujo de aprobación"));
     }
 
     // ------------------------------------------------------------------

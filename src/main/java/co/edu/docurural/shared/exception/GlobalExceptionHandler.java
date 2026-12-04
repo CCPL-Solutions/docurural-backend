@@ -164,6 +164,23 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Regla de un campo que depende del estado del recurso (HU-40) -> 400 con {@code fieldErrors},
+     * igual que la validación de Bean Validation.
+     */
+    @ExceptionHandler(FieldValidationException.class)
+    public ResponseEntity<ApiErrorResponseDto> handleFieldValidation(
+            FieldValidationException ex, HttpServletRequest request) {
+        log.warn("Validación de campo fallida en {} {}: {}={}",
+                request.getMethod(), request.getRequestURI(), ex.getField(), ex.getMessage());
+        ApiErrorResponseDto body = ApiErrorResponseDto.ofValidation(
+                HttpStatus.BAD_REQUEST.value(),
+                HttpStatus.BAD_REQUEST.getReasonPhrase(),
+                resolve("error.validation"),
+                Map.of(ex.getField(), ex.getMessage()));
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    /**
      * Recursos no encontrados por id (p. ej. usuario inexistente).
      */
     @ExceptionHandler(ResourceNotFoundException.class)
