@@ -11,7 +11,7 @@ La fecha de cada versión corresponde a su **paso a producción**.
 
 ## [Unreleased]
 
-## [1.2.0] - YYYY-MM-DD
+## [1.2.0] - 2026-12-10
 
 ### Added
 
