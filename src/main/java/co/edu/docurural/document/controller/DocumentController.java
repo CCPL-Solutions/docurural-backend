@@ -214,17 +214,20 @@ public class DocumentController {
     }
 
     /**
-     * DOC-05 / HU-13: edita metadatos de un documento activo (200).
+     * DOC-05 / HU-13 / HU-40: edita metadatos de un documento activo (200), según su estado en el flujo.
      */
     @Operation(
             summary = "Editar metadatos de documento",
             description = "DOC-05 — Actualiza título, descripción, categoría, área responsable y fecha del documento. "
-                    + "ADMIN puede editar cualquier documento; EDITOR solo documentos propios.")
+                    + "ADMIN puede editar cualquier documento; EDITOR solo documentos propios. "
+                    + "HU-40: nadie edita documentos IN_REVIEW ni ARCHIVED; un APPROVED solo lo edita un ADMIN "
+                    + "con changeReason (10 a 500 caracteres).")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Metadatos actualizados exitosamente",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = UpdateDocumentMetadataResponseDto.class))),
-            @ApiResponse(responseCode = "400", description = "Campos inválidos",
+            @ApiResponse(responseCode = "400",
+                    description = "Campos inválidos, o motivo del cambio ausente/inválido en un documento aprobado",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "401", description = "Token ausente o expirado",
@@ -234,6 +237,10 @@ public class DocumentController {
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "404", description = "Documento no existe, fue eliminado o categoría inválida",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "409",
+                    description = "El documento está en revisión, aprobado (no ADMIN) o archivado y no puede modificarse",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "500", description = "Error interno del servidor",
@@ -253,12 +260,13 @@ public class DocumentController {
     }
 
     /**
-     * DOC-06 / HU-14: elimina lógicamente un documento activo (200).
+     * DOC-06 / HU-14 / HU-40: elimina lógicamente un documento en borrador o sin flujo (200).
      */
     @Operation(
             summary = "Eliminar documento (lógico)",
             description = "DOC-06 — Cambia el estado del documento de ACTIVE a DELETED. "
-                    + "No elimina el archivo físico en el MVP. Solo accesible para ADMIN.")
+                    + "No elimina el archivo físico en el MVP. Solo accesible para ADMIN. "
+                    + "HU-40: solo documentos DRAFT o NOT_REQUIRED.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Documento eliminado lógicamente",
                     content = @Content(mediaType = "application/json",
@@ -270,6 +278,10 @@ public class DocumentController {
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "404", description = "No existe un documento activo con el ID indicado",
+                    content = @Content(mediaType = "application/json",
+                            schema = @Schema(implementation = ApiErrorResponseDto.class))),
+            @ApiResponse(responseCode = "409",
+                    description = "Solo se pueden eliminar documentos en borrador o sin flujo de aprobación",
                     content = @Content(mediaType = "application/json",
                             schema = @Schema(implementation = ApiErrorResponseDto.class))),
             @ApiResponse(responseCode = "500", description = "Error interno del servidor",

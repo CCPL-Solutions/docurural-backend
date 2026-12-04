@@ -42,8 +42,8 @@ el servicio (ADMIN, o EDITOR autor).
 | Código | Cuándo | Mensaje |
 |--------|--------|---------|
 | 400 | `changeReason` con más de 500 caracteres (cualquier estado) | `fieldErrors.changeReason`: "El motivo del cambio no puede exceder 500 caracteres" |
-| 400 | Documento `APPROVED`, ADMIN, `changeReason` ausente, vacío o en blanco | "Debe indicar el motivo del cambio" |
-| 400 | Documento `APPROVED`, ADMIN, `changeReason` con menos de 10 caracteres | "El motivo del cambio debe tener al menos 10 caracteres" |
+| 400 | Documento `APPROVED`, ADMIN, `changeReason` ausente, vacío o en blanco | `fieldErrors.changeReason`: "Debe indicar el motivo del cambio" |
+| 400 | Documento `APPROVED`, ADMIN, `changeReason` con menos de 10 caracteres | `fieldErrors.changeReason`: "El motivo del cambio debe tener al menos 10 caracteres" |
 | 409 | Documento `IN_REVIEW` (cualquier rol que supere HU-13, incluido ADMIN) | "El documento está en revisión y no puede modificarse" |
 | 409 | Documento `APPROVED` y el actor no es ADMIN (EDITOR autor) | "El documento está aprobado y no puede modificarse" |
 | 409 | Documento `ARCHIVED` (cualquier rol que supere HU-13, incluido ADMIN) | "El documento está archivado y no puede modificarse" |

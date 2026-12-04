@@ -165,6 +165,11 @@ el comportamiento del MVP.
   evaluar el estado, igual que hoy.
 - La categoría dejó de requerir aprobación después de la carga: las restricciones dependen del
   estado del documento, no de la configuración actual de su categoría.
+- El ADMIN eleva la sensibilidad mínima de una categoría (HU-28B): la reclasificación automática
+  sube también la sensibilidad de sus documentos Aprobados y Archivados. No exige motivo ni
+  registra METADATA_CHANGED en su historial, porque no es una edición de metadatos de un usuario
+  sino una medida de protección de datos que solo endurece el acceso. HU-29 prevalece sobre el
+  flujo (D-07).
 
 ## Requirements *(mandatory)*
 

@@ -63,8 +63,8 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
 | `GET`    | `/documents`                    | `ADMIN`, `EDITOR`, `READER`      | Listado paginado con búsqueda de texto (`q`) y filtros: `categoryId`, `responsibleArea`, `dateFrom`, `dateTo`, `uploadedBy` (solo ADMIN), `workflowStatus`. Solo lista los documentos visibles para el usuario (HU-42). `size` máx. 50. |
 | `GET`    | `/documents/filter-options`     | `ADMIN`, `EDITOR`, `READER`      | Opciones para los selectores del panel de filtros: categorías activas, estados del flujo visibles (`workflowStatuses`) y (solo ADMIN) usuarios activos.                                       |
 | `GET`    | `/documents/{id}`               | `ADMIN`, `EDITOR`, `READER`      | Ficha completa de metadatos de un documento activo, incluyendo `fileHash` SHA-256 cuando esté disponible.                                         |
-| `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`). `EDITOR` solo edita documentos propios.                   |
-| `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Registra la acción `DELETE_DOC`.                                                              |
+| `PUT`    | `/documents/{id}`               | `ADMIN`, `EDITOR`                | Edita metadatos (`title`, `description`, `categoryId`, `responsibleArea`, `documentDate`, `sensitivityLevel`). `EDITOR` solo edita documentos propios. Restringido por estado del flujo y con `changeReason` en documentos `APPROVED` (HU-40). |
+| `DELETE` | `/documents/{id}`               | `ADMIN`                          | Eliminación lógica del documento (`status` → `DELETED`). Solo en `DRAFT` o `NOT_REQUIRED` (HU-40). Registra la acción `DELETE_DOC`.                       |
 | `GET`    | `/documents/{id}/view`          | `ADMIN`, `EDITOR`, `READER`      | Stream del archivo. PDF/JPG/PNG → `inline`; DOCX/XLSX → `attachment`. Registra la acción `VIEW`.                                                        |
 | `GET`    | `/documents/{id}/download`      | `ADMIN`, `EDITOR`, `READER`      | Descarga el archivo con `Content-Disposition: attachment` y nombre original. Registra la acción `DOWNLOAD`.                                                |
 | `POST`   | `/documents`                     | `ADMIN`, `EDITOR`                | Carga un documento (`multipart/form-data`, part `file`) con sus metadatos. Máximo 10 MB.                                                                     |
@@ -140,6 +140,29 @@ Todos los endpoints de usuarios requieren rol **`ADMIN`**.
   `POST /return`. El cliente lo usa para mostrar los botones "Aprobar" y "Devolver con observaciones"; el backend
   sigue validando cada acción (`409` si otro aprobador se adelantó). Calcularlo no registra nada en la bitácora y
   no cambia el acceso a la ficha. No aparece en el listado, la búsqueda ni el dashboard.
+- **Restricciones de edición y eliminación por estado** (HU-40): `PUT /documents/{id}` y `DELETE /documents/{id}`
+  bloquean la fila del documento igual que las transiciones del flujo.
+
+  | Estado | Editar metadatos | Eliminar (ADMIN) |
+  |--------|------------------|------------------|
+  | `NOT_REQUIRED`, `DRAFT` | Regla de HU-13 (ADMIN, o EDITOR autor) | Sí |
+  | `IN_REVIEW` | Nadie, ni el ADMIN | No |
+  | `APPROVED` | Solo ADMIN, con `changeReason` | No |
+  | `ARCHIVED` | Nadie, ni el ADMIN | No |
+
+  - Cuerpo de `PUT`: campo opcional `changeReason` (en la HU, `change_reason`), máx. 500 caracteres en cualquier
+    estado. Obligatorio, con mínimo 10 caracteres sin espacios externos, si el documento está `APPROVED`; se ignora en
+    los demás estados.
+  - `400`: siempre en `fieldErrors.changeReason`: "El motivo del cambio no puede exceder 500 caracteres" y, en
+    `APPROVED`, "Debe indicar el motivo del cambio" o "El motivo del cambio debe tener al menos 10 caracteres".
+  - `403`: el permiso de HU-13 se evalúa antes que el estado ("No tiene permisos para editar este documento").
+  - `409` en `PUT`: "El documento está en revisión y no puede modificarse", "El documento está aprobado y no puede
+    modificarse" (no ADMIN) o "El documento está archivado y no puede modificarse".
+  - `409` en `DELETE`: "Solo se pueden eliminar documentos en borrador o sin flujo de aprobación".
+  - Una corrección con cambios de un documento `APPROVED` registra `EDIT_DOC` con
+    `motivo: <texto>; campos: <campo>: <anterior> → <nuevo>, …` y el evento `METADATA_CHANGED` (ciclo vigente, motivo
+    como comentario), sin cambiar el estado, el archivo ni su huella. Sin cambios, responde "No se detectaron
+    cambios…" sin registrar nada.
 
 ## Dashboard
 

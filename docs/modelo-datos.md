@@ -88,6 +88,12 @@ El envío a revisión (HU-35) pasa `documents.workflow_status` de `DRAFT` a `IN_
 `documents.cycle_number` (el primer envío abre el ciclo 1) e inserta un evento `SUBMITTED` con la nota opcional.
 La acción `SUBMIT_DOC` de `activity_log` lleva el detalle `cycle_number: N`.
 
+Al corregir los metadatos de un documento `APPROVED` (HU-40), solo un ADMIN y con motivo, se inserta un evento
+`METADATA_CHANGED` en el ciclo vigente, con el motivo en `comment` y `file_hash_at_event` nulo, en la misma
+transacción que la edición. La acción `EDIT_DOC` de `activity_log` lleva entonces el detalle
+`motivo: <texto>; campos: <campo>: <anterior> → <nuevo>, …`; en los demás estados conserva el formato
+`Campos modificados: [...]`.
+
 La aprobación (HU-37) pasa `documents.workflow_status` de `IN_REVIEW` a `APPROVED` sin cambiar `cycle_number` e
 inserta un evento `APPROVED` (el visto bueno) con el comentario opcional y, en `file_hash_at_event`, la huella
 `documents.file_hash` vigente (`NULL` si el documento no la tiene). La acción `APPROVE_DOC` de `activity_log` lleva

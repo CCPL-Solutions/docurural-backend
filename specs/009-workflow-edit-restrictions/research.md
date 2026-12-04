@@ -86,8 +86,11 @@ La spec no deja `NEEDS CLARIFICATION`. Las decisiones parten del código vigente
     `@Nullable @Size(max = 500, message = "{validation.document.change-reason.size}") String changeReason`.
     Así cumple el Principio IX: una restricción que lo acota más el marcador de nulabilidad.
   - En el servicio, solo si `document.requiresChangeReason()`:
-    - Si es `null` o en blanco: `BusinessRuleException(INVALID_ARGUMENT, "document.change-reason.required")`.
-    - Si `strip().length() < 10`: `BusinessRuleException(INVALID_ARGUMENT, "document.change-reason.min")`.
+    - Si es `null` o en blanco: `FieldValidationException("changeReason", "document.change-reason.required")`.
+    - Si `strip().length() < 10`: `FieldValidationException("changeReason", "document.change-reason.min")`.
+    - Ajuste del 2026-12-03, acordado con el frontend (spec `008-workflow-edit-restrictions`): los
+      dos rechazos llegaban como `BusinessRuleException(INVALID_ARGUMENT)`, sin `fieldErrors`, y el
+      cliente no podía distinguirlos de otros 400 de negocio ni mostrarlos bajo el campo.
   - El motivo se guarda sin espacios externos (`strip()`).
 - **Rationale**:
   - La obligatoriedad depende del estado del documento, que el validador del DTO no conoce. Por
@@ -136,6 +139,9 @@ La spec no deja `NEEDS CLARIFICATION`. Las decisiones parten del código vigente
   - La inserción va en la misma transacción `@Transactional`, sin `REQUIRES_NEW`, como los demás
     eventos del flujo.
   - Si no hay cambios, no se inserta nada.
+  - El evento se inserta **antes** de `activityLogService.record`. Si el evento falla, la
+    excepción se propaga antes de abrir la transacción REQUIRES_NEW de la bitácora, y no queda un
+    `EDIT_DOC` de una edición revertida.
 - **Rationale**:
   - Si el evento falla, la edición se revierte. Es parte del historial del trámite (FR-008).
   - `ActivityLogService` sigue en `REQUIRES_NEW` y su fallo no revierte nada (Principio VIII).
@@ -175,8 +181,9 @@ La spec no deja `NEEDS CLARIFICATION`. Las decisiones parten del código vigente
 ## R10. Respuestas HTTP
 
 - 409 con la `ConflictException` existente, ya mapeada a `CONFLICT`.
-- 400 por motivo con `BusinessRuleException(INVALID_ARGUMENT)`: mensaje en `message`, sin
-  `fieldErrors`.
+- 400 por motivo ausente o corto con la nueva `FieldValidationException` (paquete
+  `shared/exception`), que `GlobalExceptionHandler` traduce al formato de validación:
+  `message` "Errores de validación" y `fieldErrors.changeReason` con el texto del rechazo.
 - 400 por cota máxima con Bean Validation: `fieldErrors.changeReason`.
-- No se toca `GlobalExceptionHandler` ni `BusinessErrorCode`.
+- Así los tres rechazos del motivo llegan en el mismo campo. No se toca `BusinessErrorCode`.
 - `UpdateDocumentMetadataResponseDto` no cambia: ya incluye `workflowStatus`.

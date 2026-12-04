@@ -35,8 +35,21 @@ La fecha de cada versión corresponde a su **paso a producción**.
   `canApprove`, leído de la base en cada consulta) distinto del autor y, en documentos `RESTRICTED`/`CONFIDENTIAL`,
   ADMIN. Sale de las mismas reglas que aprobar y devolver; siempre presente, sin cambios en el acceso, la bitácora,
   el listado ni la búsqueda.
+- Añadido el **motivo del cambio** al editar metadatos de un documento aprobado (HU-40): solo un ADMIN puede
+  corregirlos, con `changeReason` obligatorio de 10 a 500 caracteres; la bitácora `EDIT_DOC` registra el motivo y el
+  valor anterior → nuevo de cada campo, y el historial del flujo registra el evento `METADATA_CHANGED`. El archivo y
+  su huella no cambian. Los tres rechazos del motivo (ausente, corto o largo) responden 400 con
+  `fieldErrors.changeReason`, mediante la nueva `FieldValidationException`.
 
 ### Changed
+
+- Bloqueada la **edición de metadatos según el estado del flujo** (HU-40): `PUT /documents/{id}` responde 409 en
+  documentos En revisión o Archivados (incluido el ADMIN) y en Aprobados para quien no es ADMIN. Borradores y
+  documentos sin flujo conservan la regla de HU-13.
+- Restringida la **eliminación lógica** a documentos en Borrador o sin flujo de aprobación (HU-40):
+  `DELETE /documents/{id}` responde 409 en documentos En revisión, Aprobados o Archivados.
+- La edición y la eliminación de documentos bloquean la fila igual que las transiciones del flujo, para que no se
+  cuelen sobre un documento que acaba de cambiar de estado (HU-40).
 
 - Enmendada la constitución a 1.1.0: `DocumentWorkflowService` se suma al reparto CQRS del módulo
   `document`.

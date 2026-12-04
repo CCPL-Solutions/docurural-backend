@@ -261,7 +261,21 @@ public final class TestFixtures {
                 "Rectoría",
                 LocalDate.of(2026, 3, 15),
                 "Versión corregida del acta",
-                SensitivityLevel.INTERNAL);
+                SensitivityLevel.INTERNAL,
+                null);
+    }
+
+    /** Edición de metadatos con motivo del cambio, obligatorio en documentos aprobados (HU-40). */
+    public static UpdateDocumentMetadataRequestDto updateDocumentMetadataRequest(Long categoryId,
+                                                                                  String changeReason) {
+        return new UpdateDocumentMetadataRequestDto(
+                "Acta Consejo Directivo Marzo 2026 - Revisado",
+                categoryId,
+                "Rectoría",
+                LocalDate.of(2026, 3, 15),
+                "Versión corregida del acta",
+                SensitivityLevel.INTERNAL,
+                changeReason);
     }
 
     public static UpdateDocumentMetadataRequestDto updateDocumentMetadataRequest(Long categoryId,
@@ -272,7 +286,8 @@ public final class TestFixtures {
                 "Rectoría",
                 LocalDate.of(2026, 3, 15),
                 "Versión corregida del acta",
-                sensitivityLevel);
+                sensitivityLevel,
+                null);
     }
 
     public static Document documentActive(Long id, Category category, User uploadedBy) {
